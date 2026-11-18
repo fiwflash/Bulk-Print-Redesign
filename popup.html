@@ -113,6 +113,39 @@
             box-shadow: 0 1px 3px rgba(0,0,0,0.1);
         }
 
+        .invert-switch {
+            flex: 0 0 auto;
+            align-self: center;
+            width: 40px;
+            height: 22px;
+            border-radius: 999px;
+            border: 1px solid #cbd5e1;
+            background: #cbd5e1;
+            cursor: pointer;
+            padding: 0;
+            margin: 0 4px;
+            position: relative;
+            transition: background 0.2s, border-color 0.2s;
+        }
+        .invert-switch .invert-thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #ffffff;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.3);
+            transition: transform 0.2s;
+        }
+        .invert-switch.active {
+            background: #dc2626;
+            border-color: #dc2626;
+        }
+        .invert-switch.active .invert-thumb {
+            transform: translateX(18px);
+        }
+
         /* Toast / Undo */
         .toast {
             position: fixed;
@@ -179,16 +212,19 @@
             <input type="password" id="apiKey" placeholder="Enter Gemini API Key..." style="margin-top: 8px;">
         </div>
 
-        <!-- Input Mode Tab Switcher -->
+        <!-- Input Mode Tab Switcher (+ invert switch) -->
         <div class="card" style="padding: 4px; display: flex; gap: 4px; background: #e2e8f0; border-radius: 10px; margin-bottom: 12px;">
             <button id="tabSeparateBtn" class="tab-btn active" style="flex: 1; padding: 8px; border: none; border-radius: 8px; font-size: 12px; font-weight: bold; cursor: pointer; transition: all 0.2s;">แยกช่องผู้ส่ง/ผู้รับ</button>
             <button id="tabCombinedBtn" class="tab-btn" style="flex: 1; padding: 8px; border: none; border-radius: 8px; font-size: 12px; font-weight: bold; cursor: pointer; transition: all 0.2s;">รวมในช่องเดียว</button>
+            <button id="modeInvertToggle" type="button" class="invert-switch" title="สลับโหมด: ปลายทางเดียว → ผู้ส่งหลาย" aria-pressed="false" aria-label="สลับโหมดกลับด้าน">
+                <span class="invert-thumb"></span>
+            </button>
         </div>
 
         <!-- Combined Sender/Receiver Card -->
         <div class="card drop-zone" id="combinedZone" style="background: #f0fdf4; border-color: #bbf7d0; display: none;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <label style="margin-bottom: 0; color: #166534;">📝 ข้อมูลทั้งหมด (รวมผู้ส่งและผู้รับ)</label>
+                <label id="combinedCardLabel" style="margin-bottom: 0; color: #166534;">📝 ข้อมูลทั้งหมด (รวมผู้ส่งและผู้รับ)</label>
                 <button id="clearCombinedBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
             </div>
             <textarea id="combinedInput" placeholder="แปะข้อความผู้ส่งและผู้รับรวมกันในช่องนี้ได้เลย (Gemini จะสกัดแยกให้เองอัตโนมัติ)..." style="height: 180px;"></textarea>
@@ -198,7 +234,7 @@
         <!-- Sender Card -->
         <div class="card drop-zone" id="senderZone" style="background: #eff6ff; border-color: #bfdbfe;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <label style="margin-bottom: 0; color: #1e40af;">📦 1. ข้อมูลผู้ส่ง (จำอัตโนมัติ)</label>
+                <label id="senderCardLabel" style="margin-bottom: 0; color: #1e40af;">📦 1. ข้อมูลผู้ส่ง</label>
                 <button id="clearSenderBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
             </div>
             <textarea id="senderInput" placeholder="แปะข้อความที่อยู่ร้าน หรือ ลากรูปนามบัตร/สลิป มาวางที่นี่..." style="height: 60px;"></textarea>
@@ -207,7 +243,7 @@
             <!-- 📒 SENDER ADDRESS BOOK IN INPUT SECTION -->
             <div id="senderAddressBook" style="margin-top: 12px; padding-top: 12px; border-top: 2px solid #bfdbfe;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                    <label style="margin: 0; color: #0284c7; font-size: 11px;">📒 สมุดจดผู้ส่งที่เคยใช้</label>
+                    <label id="senderBookLabelInput" style="margin: 0; color: #0284c7; font-size: 11px;">📒 สมุดจดผู้ส่งที่เคยใช้</label>
                     <button id="toggleAddressBookBtn" style="background: none; border: none; font-size: 10px; color: #64748b; cursor: pointer; padding: 2px 6px; border-radius: 4px;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='none'">▶ แสดง</button>
                 </div>
                 <input type="text" id="senderAddressBookSearch" placeholder="ค้นหาชื่อเรียก ชื่อ เบอร์ ที่อยู่ หรือรหัสไปรษณีย์..." style="display:none; margin-bottom:8px;">
@@ -220,7 +256,7 @@
         <!-- Receiver Card -->
         <div class="card drop-zone" id="receiverZone" style="background: #fdf4ff; border-color: #f5d0fe;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <label style="margin-bottom: 0; color: #c026d3;">👥 2. ผู้รับ (โยนแชทลูกค้ากี่คนก็ได้)</label>
+                <label id="receiverCardLabel" style="margin-bottom: 0; color: #c026d3;">👥 2. ผู้รับ (โยนแชทลูกค้ากี่คนก็ได้)</label>
                 <button id="clearReceiverBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
             </div>
             <textarea id="receiverInput" placeholder="ก๊อปปี้แชทลูกค้ามาแปะต่อกัน หรือลากสลิปที่อยู่หลายๆ รูปมาวางที่นี่..." style="height: 120px;"></textarea>
@@ -244,17 +280,21 @@
         <!-- Sender Review Card -->
         <div class="card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="margin: 0;">📦 ผู้ส่ง (Sender)</label>
+                <label id="fixedCardLabel" style="margin: 0;">📦 ผู้ส่ง (Sender)</label>
                 <button id="validateSenderBtn" style="background:#dbeafe; border:1px solid #93c5fd; color:#1e40af; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold;">
                     🔍 ตรวจสอบ
                 </button>
             </div>
             <div class="review-grid">
-                <div class="review-field"><label>ชื่อผู้ส่ง</label><input type="text" id="rev_sname"></div>
-                <div class="review-field"><label>เบอร์โทรผู้ส่ง</label><input type="text" id="rev_stel"></div>
+                <div class="review-field"><label id="fixedNameLabel">ชื่อผู้ส่ง</label><input type="text" id="rev_sname"></div>
+                <div class="review-field"><label id="fixedTelLabel">เบอร์โทรผู้ส่ง</label><input type="text" id="rev_stel"></div>
                 <div class="review-field full" style="display:grid; grid-template-columns: 3fr 1fr; gap: 8px;">
-                    <div><label>ที่อยู่ผู้ส่ง</label><textarea id="rev_saddress" style="height: 40px;"></textarea></div>
+                    <div><label id="fixedAddressLabel">ที่อยู่ผู้ส่ง</label><textarea id="rev_saddress" style="height: 40px;"></textarea></div>
                     <div><label>รหัสไปรษณีย์</label><input type="text" id="rev_spostcode" style="height: 40px; text-align:center; font-weight:bold; font-size:14px; border-color:#3b82f6;"></div>
+                </div>
+                <div class="review-field full" id="fixedNoteWrap" style="display:none;">
+                    <label>📌 หมายเหตุปลายทาง / จุดสังเกต</label>
+                    <input type="text" id="rev_snote" placeholder="เช่น รั้วสีขาว, ฝากส่งต่อ..." style="border-color:#eab308; background:#fefce8;">
                 </div>
             </div>
             <div class="validate-result" id="validateSenderResult" style="display:none; margin-top:8px; padding:10px; border-radius:6px; font-size:11px; line-height:1.6; white-space: pre-line;">
@@ -264,7 +304,7 @@
             <!-- 📒 SENDER ADDRESS BOOK IN REVIEW SECTION -->
             <div id="senderAddressBookReview" style="margin-top: 12px; padding-top: 12px; border-top: 2px solid #e2e8f0;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                    <label style="margin: 0; color: #0284c7; font-size: 11px;">📒 สมุดจดผู้ส่งที่เคยใช้</label>
+                    <label id="senderBookLabelReview" style="margin: 0; color: #0284c7; font-size: 11px;">📒 สมุดจดผู้ส่งที่เคยใช้</label>
                     <button id="toggleAddressBookBtnReview" style="background: none; border: none; font-size: 10px; color: #64748b; cursor: pointer; padding: 2px 6px; border-radius: 4px;" onmouseover="this.style.background='#e2e8f0'" onmouseout="this.style.background='none'">▶ แสดง</button>
                 </div>
                 <input type="text" id="senderAddressBookSearchReview" placeholder="ค้นหาชื่อเรียก ชื่อ เบอร์ ที่อยู่ หรือรหัสไปรษณีย์..." style="display:none; margin-bottom:8px;">
@@ -277,7 +317,7 @@
         <!-- Add More Receivers In Review -->
         <div class="card drop-zone" id="reviewAddReceiverZone" style="background:#f0fdf4; border-color:#bbf7d0;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <label style="margin-bottom:0; color:#166534;">➕ เพิ่มลูกค้าต่อท้าย</label>
+                <label id="addMoreLabel" style="margin-bottom:0; color:#166534;">➕ เพิ่มลูกค้าต่อท้าย</label>
                 <button id="clearReviewAddReceiverBtn" style="background:none; border:none; cursor:pointer; font-size:11px; color:#ef4444; padding:2px 6px; border-radius:4px;">🗑️ ล้าง</button>
             </div>
             <textarea id="reviewAddReceiverInput" placeholder="แปะข้อความลูกค้าเพิ่มได้หลายคน หรือวาง/ลากรูปภาพผู้รับ 1 รูป แล้วกดเพิ่มเข้ารายการ..." style="height:80px;"></textarea>
@@ -288,7 +328,7 @@
         <!-- Frequent Receiver Directory -->
         <div class="card" id="savedReceiverDirectory" style="background:#fff7ed; border-color:#fed7aa;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-                <label style="margin:0; color:#c2410c;">สมุดจดผู้รับที่เคยใช้</label>
+                <label id="directoryLabel" style="margin:0; color:#c2410c;">สมุดจดผู้รับที่เคยใช้</label>
                 <div style="display:flex; align-items:center; gap:6px;">
                     <span id="receiverDirectoryCount" style="font-size:10px; color:#9a3412; font-weight:bold;">0 รายการ</span>
                     <button id="toggleReceiverDirectoryBtn" type="button" style="background:none; border:none; font-size:10px; color:#9a3412; cursor:pointer; padding:2px 6px; border-radius:4px;">▶ แสดง</button>
@@ -332,7 +372,7 @@
     </div>
 
     <!-- Status Text -->
-    <div id="status" class="status-text">พร้อมทำงาน! ลากรูป หรือแปะข้อความได้เลย</div>
+    <div id="status" class="status-text"></div>
 
     <!-- ========================================== -->
     <!-- HISTORY SECTION -->

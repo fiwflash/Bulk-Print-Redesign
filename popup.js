@@ -4,6 +4,7 @@ let combinedImageData = null;
 let reviewAddReceiverImageData = null;
 let receiverList = [];
 let activeTab = 'separate';
+let invertMode = false;
 let currentView = 'input';
 let historyExpanded = false;
 
@@ -16,6 +17,7 @@ const MAX_SAVED_RECEIVERS = 500;
 // input boxes never destroys data that has already been analyzed.
 const INPUT_DRAFT_KEY = 'bulkPrintInputDraft';
 const REVIEW_DRAFT_KEY = 'bulkPrintReviewDraft';
+const INVERT_MODE_KEY = 'bulkPrintInvertMode';
 const LEGACY_CACHE_KEY = 'bulkPrintCache';
 const LEGACY_SENDER_TEXT_KEY = 'savedSenderText';
 
@@ -458,14 +460,14 @@ function validateSenderAddress() {
                 let formattedSuggestion = formatPartialAddress(suggestion, processedText);
                 return {
                     status: 'warning',
-                    message: `⚠️ ไม่พบรหัสไปรษณีย์ผู้ส่ง\n\n✨ จากที่อยู่ที่ระบุ ระบบแนะนำ:\n📮 ${formattedSuggestion}\n\n💡 โปรดตรวจสอบและกรอกรหัสไปรษณีย์ ${suggestion.zip_code} ด้วยตนเอง`
+                    message: `⚠️ ไม่พบรหัสไปรษณีย์${fixedRoleLabel()}\n\n✨ จากที่อยู่ที่ระบุ ระบบแนะนำ:\n📮 ${formattedSuggestion}\n\n💡 โปรดตรวจสอบและกรอกรหัสไปรษณีย์ ${suggestion.zip_code} ด้วยตนเอง`
                 };
             }
         }
         
         return {
             status: 'error',
-            message: '⚠️ ไม่พบรหัสไปรษณีย์ผู้ส่ง 5 หลัก\n💡 โปรดระบุรหัสไปรษณีย์ 5 หลักให้ครบถ้วน'
+            message: '⚠️ ไม่พบรหัสไปรษณีย์' + fixedRoleLabel() + ' 5 หลัก\n💡 โปรดระบุรหัสไปรษณีย์ 5 หลักให้ครบถ้วน'
         };
     }
 
@@ -587,7 +589,7 @@ function validateSenderAddress() {
     if (minErrors === 0) {
         return {
             status: 'correct',
-            message: `✅ รหัสไปรษณีย์ผู้ส่ง ${postcode} ถูกต้อง\n📮 ${formattedAddress}`
+            message: `✅ รหัสไปรษณีย์${fixedRoleLabel()} ${postcode} ถูกต้อง\n📮 ${formattedAddress}`
         };
     } else if (minErrors < 0.5) {
         return {
@@ -604,7 +606,7 @@ function validateSenderAddress() {
         
         return {
             status: 'wrong',
-            message: `❌ ข้อมูลผู้ส่งไม่สอดคล้องกับรหัสไปรษณีย์ ${postcode}\n\n• ${bestErrorsList.join('\n• ')}\n\n📮 จากรหัสไปรษณีย์นี้ ควรเป็น:\n${formattedAddress}${suggestedMsg}\n\n💡 กรุณาตรวจสอบและแก้ไขด้วยตนเอง`
+            message: `❌ ข้อมูล${fixedRoleLabel()}ไม่สอดคล้องกับรหัสไปรษณีย์ ${postcode}\n\n• ${bestErrorsList.join('\n• ')}\n\n📮 จากรหัสไปรษณีย์นี้ ควรเป็น:\n${formattedAddress}${suggestedMsg}\n\n💡 กรุณาตรวจสอบและแก้ไขด้วยตนเอง`
         };
     }
 }
@@ -700,11 +702,13 @@ function pruneByImportance(items, maxItems) {
 
 function createSynthesizedHistoryData(data) {
     return {
+        mode: data.mode === true || data.mode === 'invert' || invertMode,
         sender: {
             name: data.sender?.name || '',
             tel: data.sender?.tel || '',
             address: data.sender?.address || '',
-            postcode: data.sender?.postcode || ''
+            postcode: data.sender?.postcode || '',
+            note: data.sender?.note || ''
         },
         receivers: (data.receivers || []).map((receiver) => ({
             name: receiver.name || '',
@@ -729,6 +733,7 @@ function collectInputDraft() {
         receiverText: document.getElementById('receiverInput')?.value || '',
         combinedText: document.getElementById('combinedInput')?.value || '',
         activeTab: activeTab,
+        mode: invertMode,
         timestamp: Date.now()
     };
 }
@@ -739,7 +744,8 @@ function collectReviewDraft() {
             name: document.getElementById('rev_sname')?.value || '',
             tel: document.getElementById('rev_stel')?.value || '',
             address: document.getElementById('rev_saddress')?.value || '',
-            postcode: document.getElementById('rev_spostcode')?.value || ''
+            postcode: document.getElementById('rev_spostcode')?.value || '',
+            note: document.getElementById('rev_snote')?.value || ''
         },
         receivers: receiverList.map((receiver) => ({
             name: receiver.name || '',
@@ -749,6 +755,7 @@ function collectReviewDraft() {
             note: receiver.note || ''
         })),
         view: currentView,
+        mode: invertMode,
         timestamp: Date.now()
     };
 }
@@ -801,17 +808,15 @@ function saveToCache() {
 function loadDrafts() {
     if (!hasStorage()) {
         applyTabUI(activeTab);
+        applyModeUI();
         return;
     }
 
     isRestoringDrafts = true;
 
     chrome.storage.local.get(
-        [INPUT_DRAFT_KEY, REVIEW_DRAFT_KEY, LEGACY_CACHE_KEY, LEGACY_SENDER_TEXT_KEY],
+        [INPUT_DRAFT_KEY, REVIEW_DRAFT_KEY, INVERT_MODE_KEY, LEGACY_CACHE_KEY, LEGACY_SENDER_TEXT_KEY],
         (result) => {
-            let restoredInput = false;
-            let restoredReview = false;
-
             try {
                 const inputDraft = result[INPUT_DRAFT_KEY];
 
@@ -825,16 +830,10 @@ function loadDrafts() {
                     if (inputDraft.activeTab === 'separate' || inputDraft.activeTab === 'combined') {
                         activeTab = inputDraft.activeTab;
                     }
-                    restoredInput = Boolean(
-                        (inputDraft.senderText || '').trim() ||
-                        (inputDraft.receiverText || '').trim() ||
-                        (inputDraft.combinedText || '').trim()
-                    );
                 } else {
                     if (result[LEGACY_SENDER_TEXT_KEY]) {
                         const senderInput = document.getElementById('senderInput');
                         if (senderInput) senderInput.value = result[LEGACY_SENDER_TEXT_KEY];
-                        restoredInput = Boolean(result[LEGACY_SENDER_TEXT_KEY].trim());
                     }
                     const legacyTab = result[LEGACY_CACHE_KEY]?.activeTab;
                     if (legacyTab === 'separate' || legacyTab === 'combined') {
@@ -842,9 +841,20 @@ function loadDrafts() {
                     }
                 }
 
-                applyTabUI(activeTab);
+                // กู้คืนโหมด invert (ลำดับ: draft ล่าสุด > ค่าโหมดที่บันทึกไว้ > false)
+                const reviewDraftForMode = result[REVIEW_DRAFT_KEY] || result[LEGACY_CACHE_KEY];
+                if (typeof reviewDraftForMode?.mode === 'boolean') {
+                    invertMode = reviewDraftForMode.mode;
+                } else if (typeof inputDraft?.mode === 'boolean') {
+                    invertMode = inputDraft.mode;
+                } else {
+                    invertMode = result[INVERT_MODE_KEY] === true;
+                }
 
-                const reviewDraft = result[REVIEW_DRAFT_KEY] || result[LEGACY_CACHE_KEY];
+                applyTabUI(activeTab);
+                applyModeUI();
+
+                const reviewDraft = reviewDraftForMode;
                 if (reviewDraft) {
                     const sender = reviewDraft.sender || {};
                     const receivers = Array.isArray(reviewDraft.receivers) ? reviewDraft.receivers : [];
@@ -853,7 +863,6 @@ function loadDrafts() {
 
                     if (hasReviewData) {
                         populateReviewForm({ sender, receivers });
-                        restoredReview = true;
 
                         if (reviewDraft.view === 'review' && receivers.length > 0) {
                             showReviewSection({ scrollTop: false, persist: false });
@@ -882,30 +891,12 @@ function loadDrafts() {
                     chrome.storage.local.remove(legacyKeys);
                 }
             }
-
-            const status = document.getElementById('status');
-            if (!status) return;
-
-            if (restoredReview && restoredInput) {
-                status.innerText = currentView === 'review'
-                    ? `📂 กู้คืนงานล่าสุดแล้ว (${receiverList.length} ผู้รับ) และข้อความที่ป้อน`
-                    : `📂 กู้คืนงานล่าสุดแล้ว (${receiverList.length} ผู้รับ) และข้อความที่ป้อน — กด "ข้ามไปหน้าตรวจสอบ" เพื่อทำต่อ`;
-                status.className = 'status-text info';
-            } else if (restoredReview) {
-                status.innerText = currentView === 'review'
-                    ? `📂 กู้คืนงานล่าสุดแล้ว (${receiverList.length} ผู้รับ)`
-                    : `📂 กู้คืนงานล่าสุดแล้ว (${receiverList.length} ผู้รับ) — กด "ข้ามไปหน้าตรวจสอบ" เพื่อทำต่อ`;
-                status.className = 'status-text info';
-            } else if (restoredInput) {
-                status.innerText = '📂 กู้คืนข้อความที่ป้อนล่าสุดแล้ว';
-                status.className = 'status-text info';
-            }
         }
     );
 }
 
 function setupAutoCache() {
-    const reviewFields = ['rev_sname', 'rev_stel', 'rev_saddress', 'rev_spostcode'];
+    const reviewFields = ['rev_sname', 'rev_stel', 'rev_saddress', 'rev_spostcode', 'rev_snote'];
     reviewFields.forEach((id) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -1036,12 +1027,6 @@ function clearInputZones(zones, options = {}) {
 
     saveInputDraftNow();
 
-    const status = document.getElementById('status');
-    if (status) {
-        status.innerText = options.statusText || 'ล้างข้อความในช่องแล้ว — ข้อมูลที่วิเคราะห์ไว้ก่อนหน้านี้ยังอยู่';
-        status.className = 'status-text';
-    }
-
     showToast(options.toastMessage || 'ล้างข้อความแล้ว', {
         actionLabel: 'เลิกทำ',
         onAction: () => restoreInputSnapshot(snapshot)
@@ -1097,13 +1082,17 @@ function saveToHistory(data) {
             let history = result.scanHistory || [];
             
             const synthesizedData = createSynthesizedHistoryData(data);
-            const receiverCount = synthesizedData.receivers?.length || 0;
-            const firstReceiver = synthesizedData.receivers?.[0]?.name || 'ไม่ระบุชื่อ';
-            const displayName = receiverCount > 1 
-                ? `${firstReceiver} +อีก ${receiverCount - 1} คน`
-                : firstReceiver;
-            
-            const label = `${data.sender?.name || 'ไม่ระบุ'} → ${displayName}`;
+            const partyCount = synthesizedData.receivers?.length || 0;
+            const firstParty = synthesizedData.receivers?.[0]?.name || 'ไม่ระบุชื่อ';
+            const displayName = partyCount > 1 
+                ? `${firstParty} +อีก ${partyCount - 1} คน`
+                : firstParty;
+            const fixedName = data.sender?.name || 'ไม่ระบุ';
+
+            const isInvert = synthesizedData.mode === true;
+            const label = isInvert
+                ? `ปลายทาง ${fixedName} ← ${displayName}`
+                : `${fixedName} → ${displayName}`;
             
             const newItem = { 
                 id: Date.now(), 
@@ -1185,12 +1174,13 @@ function renderHistoryUI() {
                 };
                 
                 btn.onclick = () => {
+                    if (typeof item.data?.mode === 'boolean') {
+                        invertMode = item.data.mode;
+                        saveInvertMode();
+                        applyModeUI();
+                    }
                     populateReviewForm(item.data);
                     showReviewSection({ scrollTop: true });
-                    
-                    const status = document.getElementById('status');
-                    status.innerText = `📂 โหลดข้อมูลย้อนหลังจากประวัติ (${item.timestamp})`;
-                    status.className = "status-text info";
                     
                     saveToCache();
                 };
@@ -1205,9 +1195,6 @@ function clearHistory() {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
         chrome.storage.local.remove('scanHistory', () => {
             renderHistoryUI();
-            const status = document.getElementById('status');
-            status.innerText = "🗑️ ลบประวัติทั้งหมดแล้ว";
-            status.className = "status-text";
         });
     }
 }
@@ -1225,46 +1212,51 @@ function getSenderAddressBookSearchText(sender) {
     ].map(normalizeDirectoryText).join(' ');
 }
 
+// สมุดจด "ฝั่งคงที่" (ปกติ = ผู้ส่งเดียว, invert = ปลายทางเดียว) กับ "ฝั่งแปรผัน"
+function getFixedBookKey() { return invertMode ? 'savedReceivers' : 'savedSenders'; }
+function getVaryingBookKey() { return invertMode ? 'savedSenders' : 'savedReceivers'; }
+function getFixedBookLimit() { return invertMode ? MAX_SAVED_RECEIVERS : MAX_SAVED_SENDERS; }
+function getVaryingBookLimit() { return invertMode ? MAX_SAVED_SENDERS : MAX_SAVED_RECEIVERS; }
+
 
 function saveSenderToAddressBook() {
-    const senderData = {
-        name: document.getElementById('rev_sname')?.value || '',
-        tel: document.getElementById('rev_stel')?.value || '',
-        address: document.getElementById('rev_saddress')?.value || '',
-        postcode: document.getElementById('rev_spostcode')?.value || '',
-        alias: '',
-        savedAt: Date.now(),
-        id: Date.now().toString()
-    };
+    const fixed = getFixedPartyObject();
+    const isInvert = invertMode;
     
-    if (!senderData.name && !senderData.address) {
+    if (!fixed.name && !fixed.address) {
         return;
     }
     
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['savedSenders'], (result) => {
-            let senders = result.savedSenders || [];
+        const key = getFixedBookKey();
+        chrome.storage.local.get([key], (result) => {
+            let items = result[key] || [];
             
-            const isDuplicate = senders.some(s => 
-                s.name === senderData.name && 
-                s.address === senderData.address &&
-                s.postcode === senderData.postcode
+            const isDuplicate = items.some(s => 
+                s.name === fixed.name && 
+                s.address === fixed.address &&
+                s.postcode === fixed.postcode
             );
             
             if (isDuplicate) {
-                senders = senders.map(s => (
-                    s.name === senderData.name && s.address === senderData.address && s.postcode === senderData.postcode
-                        ? { ...s, tel: senderData.tel, savedAt: Date.now() }
+                items = items.map(s => (
+                    s.name === fixed.name && s.address === fixed.address && s.postcode === fixed.postcode
+                        ? { ...s, tel: fixed.tel, savedAt: Date.now() }
                         : s
                 ));
             } else {
-                senders.unshift(senderData);
+                const now = Date.now();
+                const item = isInvert
+                    ? { id: now.toString(), alias: '', name: fixed.name, tel: fixed.tel, address: fixed.address, postcode: fixed.postcode, note: fixed.note || '', pinned: false, savedAt: now, updatedAt: now, lastUsedAt: 0 }
+                    : { name: fixed.name, tel: fixed.tel, address: fixed.address, postcode: fixed.postcode, alias: '', savedAt: now, id: now.toString() };
+                items.unshift(item);
             }
             
-            senders = pruneByImportance(senders, MAX_SAVED_SENDERS);
-            chrome.storage.local.set({ savedSenders: senders }, () => {
-                console.log('✅ Sender saved to address book');
+            items = pruneByImportance(items, isInvert ? MAX_SAVED_RECEIVERS : MAX_SAVED_SENDERS);
+            chrome.storage.local.set({ [key]: items }, () => {
+                console.log('✅ Fixed party saved to address book');
                 renderSenderAddressBook();
+                renderSavedReceiverDirectory();
             });
         });
     }
@@ -1276,6 +1268,8 @@ function loadSenderToForm(senderData) {
         document.getElementById('rev_stel').value = senderData.tel || '';
         document.getElementById('rev_saddress').value = senderData.address || '';
         document.getElementById('rev_spostcode').value = senderData.postcode || '';
+        const noteEl = document.getElementById('rev_snote');
+        if (noteEl) noteEl.value = senderData.note || '';
         
         if (!document.getElementById('inputSection').classList.contains('hidden')) {
             document.getElementById('senderInput').value = 
@@ -1284,22 +1278,18 @@ function loadSenderToForm(senderData) {
         
         resetSenderValidation();
         saveToCache();
-        
-        const status = document.getElementById('status');
-        status.innerText = `📒 โหลดข้อมูลผู้ส่ง: ${senderData.name || 'ไม่ระบุชื่อ'}`;
-        status.className = "status-text info";
     }
 }
 
 function renameSenderAddressBookItem(senderId) {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['savedSenders'], (result) => {
-            let senders = result.savedSenders || [];
+        chrome.storage.local.get([getFixedBookKey()], (result) => {
+            let senders = result[getFixedBookKey()] || [];
             const sender = senders.find(s => s.id === senderId);
             if (!sender) return;
 
-            const defaultAlias = sender.alias || sender.name || sender.tel || 'ผู้ส่ง';
-            const alias = prompt('ตั้งชื่อเรียกผู้ส่ง', defaultAlias);
+            const defaultAlias = sender.alias || sender.name || sender.tel || fixedRoleLabel();
+            const alias = prompt('ตั้งชื่อเรียก' + fixedRoleLabel(), defaultAlias);
             if (alias === null) return;
             const cleanAlias = alias.trim();
             if (!cleanAlias) return;
@@ -1307,12 +1297,9 @@ function renameSenderAddressBookItem(senderId) {
             senders = senders.map(s => (
                 s.id === senderId ? { ...s, alias: cleanAlias, savedAt: Date.now() } : s
             ));
-            senders = pruneByImportance(senders, MAX_SAVED_SENDERS);
-            chrome.storage.local.set({ savedSenders: senders }, () => {
+            senders = pruneByImportance(senders, getFixedBookLimit());
+            chrome.storage.local.set({ [getFixedBookKey()]: senders }, () => {
                 renderSenderAddressBook();
-                const status = document.getElementById('status');
-                status.innerText = 'ตั้งชื่อเรียกผู้ส่งแล้ว: ' + cleanAlias;
-                status.className = 'status-text success';
             });
         });
     }
@@ -1320,13 +1307,13 @@ function renameSenderAddressBookItem(senderId) {
 
 function toggleSenderPin(senderId) {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['savedSenders'], (result) => {
-            let senders = result.savedSenders || [];
+        chrome.storage.local.get([getFixedBookKey()], (result) => {
+            let senders = result[getFixedBookKey()] || [];
             senders = senders.map(s => (
                 s.id === senderId ? { ...s, pinned: s.pinned !== true, savedAt: Date.now() } : s
             ));
-            senders = pruneByImportance(senders, MAX_SAVED_SENDERS);
-            chrome.storage.local.set({ savedSenders: senders }, () => {
+            senders = pruneByImportance(senders, getFixedBookLimit());
+            chrome.storage.local.set({ [getFixedBookKey()]: senders }, () => {
                 renderSenderAddressBook();
             });
         });
@@ -1335,17 +1322,13 @@ function toggleSenderPin(senderId) {
 
 function deleteSenderFromAddressBook(senderId) {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['savedSenders'], (result) => {
-            let senders = result.savedSenders || [];
+        chrome.storage.local.get([getFixedBookKey()], (result) => {
+            let senders = result[getFixedBookKey()] || [];
             senders = senders.filter(s => s.id !== senderId);
             
-            chrome.storage.local.set({ savedSenders: senders }, () => {
-                console.log('🗑️ Sender deleted from address book');
+            chrome.storage.local.set({ [getFixedBookKey()]: senders }, () => {
+                console.log('🗑️ Fixed party deleted from address book');
                 renderSenderAddressBook();
-                
-                const status = document.getElementById('status');
-                status.innerText = "🗑️ ลบผู้ส่งออกจากสมุดจดแล้ว";
-                status.className = "status-text";
             });
         });
     }
@@ -1419,21 +1402,23 @@ function renderSenderAddressBook() {
     if (!containerInput && !containerReview) return;
     
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['savedSenders'], (result) => {
-            const baseSenders = result.savedSenders || [];
+        chrome.storage.local.get([getFixedBookKey()], (result) => {
+            const baseSenders = result[getFixedBookKey()] || [];
             const inputQuery = normalizeDirectoryText(searchInput?.value || '');
             const reviewQuery = normalizeDirectoryText(searchReview?.value || '');
             const senders = baseSenders.slice().sort((a, b) => {
                 if ((a.pinned === true) !== (b.pinned === true)) return a.pinned ? -1 : 1;
                 return getRetentionTime(b) - getRetentionTime(a);
             });
+            const emptyText = invertMode ? 'ยังไม่มีปลายทางที่บันทึกไว้' : 'ยังไม่มีผู้ส่งที่บันทึกไว้';
+            const notFoundText = invertMode ? 'ไม่พบปลายทางที่ค้นหา' : 'ไม่พบผู้ส่งที่ค้นหา';
             
             if (containerInput) {
                 const inputSenders = inputQuery ? senders.filter(sender => getSenderAddressBookSearchText(sender).includes(inputQuery)) : senders;
                 if (baseSenders.length === 0) {
-                    containerInput.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">ยังไม่มีผู้ส่งที่บันทึกไว้</div>';
+                    containerInput.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">' + emptyText + '</div>';
                 } else if (inputSenders.length === 0) {
-                    containerInput.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">ไม่พบผู้ส่งที่ค้นหา</div>';
+                    containerInput.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">' + notFoundText + '</div>';
                 } else {
                     renderSendersList(inputSenders, containerInput);
                 }
@@ -1442,9 +1427,9 @@ function renderSenderAddressBook() {
             if (containerReview) {
                 const reviewSenders = reviewQuery ? senders.filter(sender => getSenderAddressBookSearchText(sender).includes(reviewQuery)) : senders;
                 if (baseSenders.length === 0) {
-                    containerReview.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">ยังไม่มีผู้ส่งที่บันทึกไว้</div>';
+                    containerReview.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">' + emptyText + '</div>';
                 } else if (reviewSenders.length === 0) {
-                    containerReview.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">ไม่พบผู้ส่งที่ค้นหา</div>';
+                    containerReview.innerHTML = '<div style="color: #94a3b8; font-size: 11px; text-align: center; padding: 8px 0;">' + notFoundText + '</div>';
                 } else {
                     renderSendersList(reviewSenders, containerReview);
                 }
@@ -1488,8 +1473,9 @@ function saveReceiverToDirectory(index) {
     const receiver = receiverList[index];
     if (!receiver) return;
 
-    const defaultAlias = receiver.name || receiver.tel || receiver.postcode || 'ลูกค้าประจำ';
-    const alias = prompt('ตั้งชื่อเรียกลูกค้าประจำ', defaultAlias);
+    const isInvert = invertMode;
+    const defaultAlias = receiver.name || receiver.tel || receiver.postcode || (isInvert ? 'ผู้ส่งประจำ' : 'ลูกค้าประจำ');
+    const alias = prompt(isInvert ? 'ตั้งชื่อเรียกผู้ส่งประจำ' : 'ตั้งชื่อเรียกลูกค้าประจำ', defaultAlias);
     if (alias === null) return;
 
     const cleanAlias = alias.trim() || defaultAlias;
@@ -1509,8 +1495,9 @@ function saveReceiverToDirectory(index) {
     };
     const fingerprint = getReceiverDirectoryFingerprint(item);
 
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        let savedReceivers = result[SAVED_RECEIVERS_KEY] || [];
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        let savedReceivers = result[key] || [];
         const duplicateIndex = savedReceivers.findIndex((saved) => getReceiverDirectoryFingerprint(saved) === fingerprint);
 
         if (duplicateIndex >= 0) {
@@ -1527,19 +1514,17 @@ function saveReceiverToDirectory(index) {
             savedReceivers.unshift(item);
         }
 
-        savedReceivers = pruneByImportance(savedReceivers, MAX_SAVED_RECEIVERS);
-        chrome.storage.local.set({ [SAVED_RECEIVERS_KEY]: savedReceivers }, () => {
+        savedReceivers = pruneByImportance(savedReceivers, getVaryingBookLimit());
+        chrome.storage.local.set({ [key]: savedReceivers }, () => {
             renderSavedReceiverDirectory();
-            const status = document.getElementById('status');
-            status.innerText = 'บันทึกเข้าสมุดจดผู้รับที่เคยใช้แล้ว: ' + cleanAlias;
-            status.className = 'status-text success';
         });
     });
 }
 
 function appendReceiverFromDirectory(receiverId) {
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        const savedReceivers = result[SAVED_RECEIVERS_KEY] || [];
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        const savedReceivers = result[key] || [];
         const receiver = savedReceivers.find((item) => item.id === receiverId);
         if (!receiver) return;
 
@@ -1547,7 +1532,7 @@ function appendReceiverFromDirectory(receiverId) {
         const nextReceivers = savedReceivers.map((item) => (
             item.id === receiverId ? { ...item, lastUsedAt: now, updatedAt: now } : item
         ));
-        chrome.storage.local.set({ [SAVED_RECEIVERS_KEY]: pruneByImportance(nextReceivers, MAX_SAVED_RECEIVERS) });
+        chrome.storage.local.set({ [key]: pruneByImportance(nextReceivers, getVaryingBookLimit()) });
 
         receiverList.push({
             name: receiver.name || '',
@@ -1558,29 +1543,27 @@ function appendReceiverFromDirectory(receiverId) {
         });
         renderReceiverCards();
         saveToCache();
-
-        const status = document.getElementById('status');
-        status.innerText = 'เพิ่มลูกค้าจากทำเนียบแล้ว: ' + (receiver.alias || receiver.name || 'ไม่ระบุชื่อ');
-        status.className = 'status-text success';
     });
 }
 
 function toggleReceiverDirectoryPin(receiverId) {
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        const savedReceivers = (result[SAVED_RECEIVERS_KEY] || []).map((item) => (
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        const savedReceivers = (result[key] || []).map((item) => (
             item.id === receiverId ? { ...item, pinned: item.pinned !== true, updatedAt: Date.now() } : item
         ));
-        chrome.storage.local.set({ [SAVED_RECEIVERS_KEY]: savedReceivers }, renderSavedReceiverDirectory);
+        chrome.storage.local.set({ [key]: savedReceivers }, renderSavedReceiverDirectory);
     });
 }
 
 function renameReceiverDirectoryItem(receiverId) {
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        const savedReceivers = result[SAVED_RECEIVERS_KEY] || [];
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        const savedReceivers = result[key] || [];
         const receiver = savedReceivers.find((item) => item.id === receiverId);
         if (!receiver) return;
 
-        const alias = prompt('แก้ชื่อเรียกลูกค้าประจำ', receiver.alias || receiver.name || '');
+        const alias = prompt(invertMode ? 'แก้ชื่อเรียกผู้ส่งประจำ' : 'แก้ชื่อเรียกลูกค้าประจำ', receiver.alias || receiver.name || '');
         if (alias === null) return;
         const cleanAlias = alias.trim();
         if (!cleanAlias) return;
@@ -1588,24 +1571,23 @@ function renameReceiverDirectoryItem(receiverId) {
         const nextReceivers = savedReceivers.map((item) => (
             item.id === receiverId ? { ...item, alias: cleanAlias, updatedAt: Date.now() } : item
         ));
-        chrome.storage.local.set({ [SAVED_RECEIVERS_KEY]: nextReceivers }, renderSavedReceiverDirectory);
+        chrome.storage.local.set({ [key]: nextReceivers }, renderSavedReceiverDirectory);
     });
 }
 
 function deleteReceiverFromDirectory(receiverId) {
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        const savedReceivers = result[SAVED_RECEIVERS_KEY] || [];
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        const savedReceivers = result[key] || [];
         const receiver = savedReceivers.find((item) => item.id === receiverId);
         if (!receiver) return;
 
-        if (!confirm('ลบ "' + (receiver.alias || receiver.name || 'ลูกค้าประจำ') + '" ออกจากทำเนียบใช่ไหม?')) return;
+        const fallbackName = invertMode ? 'ผู้ส่งประจำ' : 'ลูกค้าประจำ';
+        if (!confirm('ลบ "' + (receiver.alias || receiver.name || fallbackName) + '" ออกจากทำเนียบใช่ไหม?')) return;
 
         const nextReceivers = savedReceivers.filter((item) => item.id !== receiverId);
-        chrome.storage.local.set({ [SAVED_RECEIVERS_KEY]: nextReceivers }, () => {
+        chrome.storage.local.set({ [key]: nextReceivers }, () => {
             renderSavedReceiverDirectory();
-            const status = document.getElementById('status');
-            status.innerText = 'ลบลูกค้าประจำออกจากทำเนียบแล้ว';
-            status.className = 'status-text';
         });
     });
 }
@@ -1616,8 +1598,9 @@ function renderSavedReceiverDirectory() {
     const searchEl = document.getElementById('receiverDirectorySearch');
     if (!container) return;
 
-    chrome.storage.local.get([SAVED_RECEIVERS_KEY], (result) => {
-        const savedReceivers = result[SAVED_RECEIVERS_KEY] || [];
+    const key = getVaryingBookKey();
+    chrome.storage.local.get([key], (result) => {
+        const savedReceivers = result[key] || [];
         const query = normalizeDirectoryText(searchEl?.value || '');
         const filtered = savedReceivers
             .filter((item) => !query || getReceiverDirectorySearchText(item).includes(query))
@@ -1630,7 +1613,9 @@ function renderSavedReceiverDirectory() {
         container.innerHTML = '';
 
         if (savedReceivers.length === 0) {
-            container.innerHTML = '<div style="color:#9ca3af; font-size:11px; text-align:center; padding:10px 0;">ยังไม่มีผู้รับที่บันทึกไว้</div>';
+            container.innerHTML = invertMode
+                ? '<div style="color:#9ca3af; font-size:11px; text-align:center; padding:10px 0;">ยังไม่มีผู้ส่งที่บันทึกไว้</div>'
+                : '<div style="color:#9ca3af; font-size:11px; text-align:center; padding:10px 0;">ยังไม่มีผู้รับที่บันทึกไว้</div>';
             return;
         }
 
@@ -1895,15 +1880,13 @@ function clearInputZone(zone) {
 
 document.getElementById('clearSenderBtn').addEventListener('click', () => {
     clearInputZones(['sender'], {
-        toastMessage: 'ล้างข้อความผู้ส่งแล้ว',
-        statusText: 'ล้างข้อความผู้ส่งแล้ว — ข้อมูลที่วิเคราะห์ไว้ก่อนหน้านี้ยังอยู่'
+        toastMessage: 'ล้างข้อความผู้ส่งแล้ว'
     });
 });
 
 document.getElementById('clearReceiverBtn').addEventListener('click', () => {
     clearInputZones(['receiver'], {
-        toastMessage: 'ล้างข้อความผู้รับแล้ว',
-        statusText: 'ล้างข้อความผู้รับแล้ว — ข้อมูลที่วิเคราะห์ไว้ก่อนหน้านี้ยังอยู่'
+        toastMessage: 'ล้างข้อความผู้รับแล้ว'
     });
 });
 
@@ -1924,16 +1907,14 @@ const clearCombinedBtn = document.getElementById('clearCombinedBtn');
 if (clearCombinedBtn) {
     clearCombinedBtn.addEventListener('click', () => {
         clearInputZones(['combined'], {
-            toastMessage: 'ล้างข้อความในช่องรวมแล้ว',
-            statusText: 'ล้างข้อความในช่องรวมแล้ว — ข้อมูลที่วิเคราะห์ไว้ก่อนหน้านี้ยังอยู่'
+            toastMessage: 'ล้างข้อความในช่องรวมแล้ว'
         });
     });
 }
 
 document.getElementById('clearAllBtn').addEventListener('click', () => {
     clearInputZones(['sender', 'receiver', 'combined'], {
-        toastMessage: 'ล้างข้อความในช่องผู้ส่ง/ผู้รับแล้ว',
-        statusText: 'ล้างข้อความในช่องผู้ส่ง/ผู้รับแล้ว — ข้อมูลที่วิเคราะห์ไว้ก่อนหน้านี้ยังอยู่'
+        toastMessage: 'ล้างข้อความในช่องผู้ส่ง/ผู้รับแล้ว'
     });
 });
 
@@ -2040,10 +2021,6 @@ function openManualReview() {
     renderSavedReceiverDirectory();
     showReviewSection({ scrollTop: true });
     saveToCache();
-
-    const status = document.getElementById('status');
-    status.innerText = 'เข้าสู่หน้าตรวจสอบแล้ว สามารถกรอกหรือเพิ่มผู้รับเองได้เลย';
-    status.className = 'status-text info';
 }
 
 document.getElementById('skipToReviewBtn')?.addEventListener('click', openManualReview);
@@ -2064,7 +2041,27 @@ document.getElementById('processBtn').addEventListener('click', async () => {
         return; 
     }
 
-    let promptText = `Task: Extract shipping info for Thailand domestic post. Keep the language in THAI.
+    let promptText;
+    if (invertMode) {
+        promptText = `Task: Extract shipping info for Thailand domestic post. Keep the language in THAI.
+    This is an INVERTED bulk task: there is ONE receiver/destination (same for all labels) and MULTIPLE senders.
+    CRITICAL RULES:
+    1. Parse the single destination (receiver) carefully into the "receiver" object. VERY IMPORTANT: Separate the 5-digit POSTCODE into its own 'postcode' field for the receiver too.
+    2. The senders may contain MULTIPLE people (Bulk). Parse them into the "senders" array.
+    3. VERY IMPORTANT: Separate the 5-digit POSTCODE into its own 'postcode' field for each sender. DO NOT include it in the 'address' field.
+    4. VERY IMPORTANT: If the receiver (destination) has extra info like "IG Account", "Facebook name", "Notes to rider" (e.g., บ้านรั้วสีขาว, ฝากส่งต่อ), DO NOT discard them! Put them in the receiver's 'note' field.
+    5. DO NOT add spaces after abbreviations like "ต.", "อ.", "จ.", "ม.", "ซ.". They must stick to the following word.
+    6. EXTREMELY IMPORTANT: Do NOT fabricate, guess, or fill in any data that is NOT explicitly present in the original input text. If the input does not contain a postcode, leave the 'postcode' field as "". If the input does not contain a sub-district name, do NOT add one. If the input does not contain a province name, do NOT add one. Only extract what is actually written. Output ONLY what exists in the original text.
+    
+    Return ONLY valid JSON:
+    {
+      "receiver": { "name": "", "tel": "", "address": "เฉพาะข้อมูลที่มีใน input เท่านั้น", "postcode": "รหัสไปรษณีย์ 5 หลัก ถ้ามี หรือ เว้นว่าง", "note": "" },
+      "senders": [
+        { "name": "", "tel": "", "address": "เฉพาะข้อมูลที่มีใน input เท่านั้น", "postcode": "รหัสไปรษณีย์ 5 หลัก ถ้ามี หรือ เว้นว่าง" }
+      ]
+    }`;
+    } else {
+        promptText = `Task: Extract shipping info for Thailand domestic post. Keep the language in THAI.
     CRITICAL RULES:
     1. Parse the Sender info carefully. VERY IMPORTANT: Separate the 5-digit POSTCODE into its own 'postcode' field for sender too.
     2. The Receiver info may contain MULTIPLE people (Bulk). Parse them into an array.
@@ -2080,6 +2077,7 @@ document.getElementById('processBtn').addEventListener('click', async () => {
         { "name": "", "tel": "", "address": "เฉพาะข้อมูลที่มีใน input เท่านั้น", "postcode": "รหัสไปรษณีย์ 5 หลัก ถ้ามี หรือ เว้นว่าง", "note": "" }
       ]
     }`;
+    }
 
     let parts = [];
 
@@ -2088,35 +2086,49 @@ document.getElementById('processBtn').addEventListener('click', async () => {
         const receiverText = document.getElementById('receiverInput').value.trim();
 
         if (!senderText && !senderImageData) {
-            status.innerText = "⚠️ กรุณาใส่ข้อมูลผู้ส่งก่อนครับ (ข้อความหรือรูปภาพ)"; 
+            status.innerText = invertMode
+                ? "⚠️ กรุณาใส่ข้อมูลปลายทางก่อนครับ (ข้อความหรือรูปภาพ)"
+                : "⚠️ กรุณาใส่ข้อมูลผู้ส่งก่อนครับ (ข้อความหรือรูปภาพ)"; 
             status.className = "status-text error"; 
             return; 
         }
         if (!receiverText && !receiverImageData) {
-            status.innerText = "⚠️ กรุณาใส่ข้อมูลผู้รับก่อนครับ (ข้อความหรือรูปภาพ)"; 
+            status.innerText = invertMode
+                ? "⚠️ กรุณาใส่ข้อมูลผู้ส่งก่อนครับ (ข้อความหรือรูปภาพ)"
+                : "⚠️ กรุณาใส่ข้อมูลผู้รับก่อนครับ (ข้อความหรือรูปภาพ)"; 
             status.className = "status-text error"; 
             return; 
         }
 
         parts.push({ text: promptText });
-        parts.push({ text: `Sender Text: ${senderText}` });
-        if (senderImageData) parts.push({ inlineData: { mimeType: "image/png", data: senderImageData } });
-        
-        parts.push({ text: `Receivers Input (Can be multiple people): ${receiverText}` });
-        if (receiverImageData) parts.push({ inlineData: { mimeType: "image/png", data: receiverImageData } });
+        if (invertMode) {
+            parts.push({ text: `Destination (single receiver) Text: ${senderText}` });
+            if (senderImageData) parts.push({ inlineData: { mimeType: "image/png", data: senderImageData } });
+            parts.push({ text: `Senders Input (Can be multiple people): ${receiverText}` });
+            if (receiverImageData) parts.push({ inlineData: { mimeType: "image/png", data: receiverImageData } });
+        } else {
+            parts.push({ text: `Sender Text: ${senderText}` });
+            if (senderImageData) parts.push({ inlineData: { mimeType: "image/png", data: senderImageData } });
+            parts.push({ text: `Receivers Input (Can be multiple people): ${receiverText}` });
+            if (receiverImageData) parts.push({ inlineData: { mimeType: "image/png", data: receiverImageData } });
+        }
     } else {
         const combinedText = document.getElementById('combinedInput').value.trim();
 
         if (!combinedText && !combinedImageData) {
-            status.innerText = "⚠️ กรุณาใส่ข้อมูลผู้ส่งและผู้รับก่อนครับ (ข้อความหรือรูปภาพ)"; 
+            status.innerText = invertMode
+                ? "⚠️ กรุณาใส่ข้อมูลปลายทางและผู้ส่งก่อนครับ (ข้อความหรือรูปภาพ)"
+                : "⚠️ กรุณาใส่ข้อมูลผู้ส่งและผู้รับก่อนครับ (ข้อความหรือรูปภาพ)"; 
             status.className = "status-text error"; 
             return; 
         }
 
-        promptText += `\n7. The input provided contains BOTH the Sender and the Receivers combined. Analyze the text/images to identify which address/name belongs to the Sender (the one sending/shipping) and which belongs to the Receivers (the ones receiving).`;
+        promptText += invertMode
+            ? `\n7. The input provided contains BOTH the single receiver (destination) and the MULTIPLE senders combined. Analyze the text/images to identify which address/name belongs to the single RECEIVER (destination) and which belong to the SENDERS (multiple).`
+            : `\n7. The input provided contains BOTH the Sender and the Receivers combined. Analyze the text/images to identify which address/name belongs to the Sender (the one sending/shipping) and which belongs to the Receivers (the ones receiving).`;
 
         parts.push({ text: promptText });
-        parts.push({ text: `Combined Input (Contains Sender and Receivers): ${combinedText}` });
+        parts.push({ text: `Combined Input (Contains ${invertMode ? 'single receiver and multiple senders' : 'Sender and Receivers'}): ${combinedText}` });
         if (combinedImageData) parts.push({ inlineData: { mimeType: "image/png", data: combinedImageData } });
     }
 
@@ -2126,28 +2138,18 @@ document.getElementById('processBtn').addEventListener('click', async () => {
     const modelValues = Array.from(modelSelect.options).map(o => o.value).filter(Boolean);
     const totalModels = modelValues.length;
 
-    const startedAt = Date.now();
     let currentAttemptLabel = '';
-    const tickId = setInterval(() => {
-        if (status.className === "status-text info") {
-            const elapsed = Math.round((Date.now() - startedAt) / 1000);
-            status.innerText = `⏳ ${currentAttemptLabel} · ${elapsed} วินาที`;
-        }
-    }, 1000);
-
     let cleanData = null;
     let lastError = null;
-    const triedNames = [];
 
     try {
         for (let attempt = 0; attempt < totalModels; attempt++) {
             const currentModel = modelSelect.value;
             const shortName = getModelShortName(currentModel);
-            triedNames.push(shortName);
 
             currentAttemptLabel = `กำลังวิเคราะห์ด้วย ${shortName}... (${attempt + 1}/${totalModels})`;
             status.className = "status-text info";
-            status.innerText = `⏳ ${currentAttemptLabel} · 0 วินาที`;
+            status.innerText = `⏳ ${currentAttemptLabel}`;
 
             try {
                 cleanData = await callGeminiAndParse(currentModel, apiKey, parts);
@@ -2163,24 +2165,25 @@ document.getElementById('processBtn').addEventListener('click', async () => {
 
         if (cleanData === null) {
             status.className = "status-text error";
-            if (lastError && lastError.kind === 'invalid_key') {
-                status.innerText = describeGeminiError(lastError);
-            } else {
-                status.innerText = `${describeGeminiError(lastError)}\n❌ ลองครบทุกโมเดลแล้ว (${triedNames.join(' → ')}) ยังไม่สำเร็จ กรุณาลองใหม่อีกครั้ง`;
-            }
+            status.innerText = describeGeminiError(lastError);
             return;
         }
 
-        populateReviewForm(cleanData);
+        const normalized = invertMode
+            ? { sender: cleanData.receiver || {}, receivers: cleanData.senders || [], mode: true }
+            : { sender: cleanData.sender || {}, receivers: cleanData.receivers || [], mode: false };
+
+        populateReviewForm(normalized);
         showReviewSection({ scrollTop: true });
         saveToCache();
-        saveToHistory(cleanData);
+        saveToHistory(normalized);
 
-        const receiverCount = Array.isArray(cleanData.receivers) ? cleanData.receivers.length : 0;
-        status.innerText = `✅ วิเคราะห์เสร็จสิ้น! พบลูกค้าทั้งหมด ${receiverCount} รายการ`;
+        const partyCount = Array.isArray(normalized.receivers) ? normalized.receivers.length : 0;
+        status.innerText = invertMode
+            ? `✅ วิเคราะห์เสร็จสิ้น! พบผู้ส่งทั้งหมด ${partyCount} รายการ`
+            : `✅ วิเคราะห์เสร็จสิ้น! พบลูกค้าทั้งหมด ${partyCount} รายการ`;
         status.className = "status-text success";
     } finally {
-        clearInterval(tickId);
         if (currentPreferredModel) modelSelect.value = currentPreferredModel; // reset กลับจุดเริ่มต้น
         setProcessing(false);
     }
@@ -2205,12 +2208,26 @@ document.getElementById('addReceiverFromReviewBtn').addEventListener('click', as
     }
 
     if (!receiverText && !reviewAddReceiverImageData) {
-        status.innerText = "⚠️ กรุณาใส่ข้อความหรือรูปภาพลูกค้าที่ต้องการเพิ่ม";
+        status.innerText = invertMode
+            ? "⚠️ กรุณาใส่ข้อความหรือรูปภาพผู้ส่งที่ต้องการเพิ่ม"
+            : "⚠️ กรุณาใส่ข้อความหรือรูปภาพลูกค้าที่ต้องการเพิ่ม";
         status.className = "status-text error";
         return;
     }
 
-    const promptText = `Task: Extract ONLY receiver/customer shipping info for Thailand domestic post. Keep Thai language.
+    const promptText = invertMode
+        ? `Task: Extract ONLY sender/shipper info for Thailand domestic post. Keep Thai language.
+CRITICAL RULES:
+1. The input may contain ONE or MANY senders. Parse all clear senders into the senders array.
+2. Separate the 5-digit postcode into the "postcode" field. Do not include it in "address".
+3. Do NOT fabricate missing data. If a field is not explicitly present, leave it as "".
+4. Output ONLY valid JSON:
+{
+  "senders": [
+    { "name": "", "tel": "", "address": "", "postcode": "" }
+  ]
+}`
+        : `Task: Extract ONLY receiver/customer shipping info for Thailand domestic post. Keep Thai language.
 CRITICAL RULES:
 1. The input may contain ONE or MANY receivers. Parse all clear receivers into the receivers array.
 2. Separate the 5-digit postcode into the "postcode" field. Do not include it in "address".
@@ -2225,7 +2242,7 @@ CRITICAL RULES:
 
     const parts = [
         { text: promptText },
-        { text: `Receivers Input To Append: ${receiverText}` }
+        { text: invertMode ? `Senders Input To Append: ${receiverText}` : `Receivers Input To Append: ${receiverText}` }
     ];
     if (reviewAddReceiverImageData) parts.push({ inlineData: { mimeType: "image/png", data: reviewAddReceiverImageData } });
 
@@ -2235,28 +2252,18 @@ CRITICAL RULES:
     const modelValues = Array.from(modelSelect.options).map(o => o.value).filter(Boolean);
     const totalModels = modelValues.length;
 
-    const startedAt = Date.now();
     let currentAttemptLabel = '';
-    const tickId = setInterval(() => {
-        if (status.className === "status-text info") {
-            const elapsed = Math.round((Date.now() - startedAt) / 1000);
-            status.innerText = `⏳ ${currentAttemptLabel} · ${elapsed} วินาที`;
-        }
-    }, 1000);
-
     let cleanData = null;
     let lastError = null;
-    const triedNames = [];
 
     try {
         for (let attempt = 0; attempt < totalModels; attempt++) {
             const currentModel = modelSelect.value;
             const shortName = getModelShortName(currentModel);
-            triedNames.push(shortName);
 
-            currentAttemptLabel = `กำลังเพิ่มลูกค้าด้วย ${shortName}... (${attempt + 1}/${totalModels})`;
+            currentAttemptLabel = `กำลังเพิ่ม${invertMode ? 'ผู้ส่ง' : 'ลูกค้า'}ด้วย ${shortName}... (${attempt + 1}/${totalModels})`;
             status.className = "status-text info";
-            status.innerText = `⏳ ${currentAttemptLabel} · 0 วินาที`;
+            status.innerText = `⏳ ${currentAttemptLabel}`;
 
             try {
                 cleanData = await callGeminiAndParse(currentModel, apiKey, parts);
@@ -2272,20 +2279,19 @@ CRITICAL RULES:
 
         if (cleanData === null) {
             status.className = "status-text error";
-            if (lastError && lastError.kind === 'invalid_key') {
-                status.innerText = describeGeminiError(lastError);
-            } else {
-                status.innerText = `${describeGeminiError(lastError)}\n❌ ลองครบทุกโมเดลแล้ว (${triedNames.join(' → ')}) ยังไม่สำเร็จ กรุณาลองใหม่อีกครั้ง`;
-            }
+            status.innerText = describeGeminiError(lastError);
             return;
         }
 
-        const addedReceivers = (cleanData.receivers || []).filter(r =>
+        const rawParties = invertMode ? (cleanData.senders || []) : (cleanData.receivers || []);
+        const addedReceivers = rawParties.filter(r =>
             r && (r.name || r.tel || r.address || r.postcode || r.note)
         );
 
         if (addedReceivers.length === 0) {
-            status.innerText = "⚠️ ไม่พบลูกค้าใหม่จากข้อมูลที่ใส่ กรุณาตรวจข้อความ/รูปอีกครั้ง";
+            status.innerText = invertMode
+                ? "⚠️ ไม่พบผู้ส่งใหม่จากข้อมูลที่ใส่ กรุณาตรวจข้อความ/รูปอีกครั้ง"
+                : "⚠️ ไม่พบลูกค้าใหม่จากข้อมูลที่ใส่ กรุณาตรวจข้อความ/รูปอีกครั้ง";
             status.className = "status-text error";
             return;
         }
@@ -2295,10 +2301,11 @@ CRITICAL RULES:
         saveToCache();
         clearReviewAddReceiverInput();
 
-        status.innerText = `✅ เพิ่มลูกค้าใหม่ ${addedReceivers.length} รายการแล้ว รวมทั้งหมด ${receiverList.length} รายการ`;
+        status.innerText = invertMode
+            ? `✅ เพิ่มผู้ส่งใหม่ ${addedReceivers.length} รายการ`
+            : `✅ เพิ่มลูกค้าใหม่ ${addedReceivers.length} รายการ`;
         status.className = "status-text success";
     } finally {
-        clearInterval(tickId);
         if (currentPreferredModel) modelSelect.value = currentPreferredModel; // reset กลับจุดเริ่มต้น
         setProcessing(false);
     }
@@ -2317,6 +2324,8 @@ function populateReviewForm(data) {
         document.getElementById('rev_stel').value = data.sender.tel || '';
         document.getElementById('rev_saddress').value = data.sender.address || '';
         document.getElementById('rev_spostcode').value = data.sender.postcode || ''; 
+        const noteEl = document.getElementById('rev_snote');
+        if (noteEl) noteEl.value = data.sender.note || '';
     }
     receiverList = data.receivers || [];
     renderReceiverCards();
@@ -2334,15 +2343,24 @@ function renderReceiverCards() {
         card.className = 'card';
         card.style.background = '#f8fafc';
         card.style.border = '1px solid #cbd5e1';
-        
+
+        const roleName = invertMode ? 'ผู้ส่ง' : 'ลูกค้า';
+        const saveBtnLabel = invertMode ? 'บันทึกผู้ส่ง' : 'บันทึกผู้รับ';
+        const addressLabel = invertMode ? 'ที่อยู่ผู้ส่ง' : 'ที่อยู่จัดส่ง';
+        const noteFieldHTML = invertMode ? '' : `
+                    <div><label>📌 หมายเหตุ / Username</label><input type="text" class="update-field" data-index="${index}" data-field="note" value="${escapeHTML(r.note)}" style="border-color:#eab308; background:#fefce8;" placeholder="เช่น ชื่อ IG, รั้วสีขาว..."></div>`;
+        const bottomGridStyle = invertMode
+            ? 'display:grid; grid-template-columns: 1fr; gap: 8px;'
+            : 'display:grid; grid-template-columns: 2fr 1fr; gap: 8px;';
+
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <label style="margin: 0; color: #0284c7;">👤 ลูกค้าคนที่ ${index + 1}</label>
+                <label style="margin: 0; color: #0284c7;">👤 ${roleName}คนที่ ${index + 1}</label>
                 <div style="display: flex; gap: 4px;">
                     <button class="validate-btn" data-index="${index}" style="background:#dbeafe; border:1px solid #93c5fd; color:#1e40af; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold; white-space: nowrap;">
                         🔍 ตรวจสอบ
                     </button>
-                    <button class="save-receiver-btn" data-index="${index}" style="background:#fff7ed; border:1px solid #fdba74; color:#c2410c; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold; white-space: nowrap;">บันทึกผู้รับ</button>
+                    <button class="save-receiver-btn" data-index="${index}" style="background:#fff7ed; border:1px solid #fdba74; color:#c2410c; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold; white-space: nowrap;">${saveBtnLabel}</button>
                     <button class="del-btn" data-index="${index}" style="background:none; border:none; color:#ef4444; font-size:14px; cursor:pointer;" title="ลบคนนี้">🗑️</button>
                 </div>
             </div>
@@ -2351,9 +2369,9 @@ function renderReceiverCards() {
                     <div><label>ชื่อ-นามสกุล</label><input type="text" class="update-field" data-index="${index}" data-field="name" value="${escapeHTML(r.name)}"></div>
                     <div><label>เบอร์โทร</label><input type="text" class="update-field" data-index="${index}" data-field="tel" value="${escapeHTML(r.tel)}"></div>
                 </div>
-                <div class="review-field full"><label>ที่อยู่จัดส่ง</label><textarea style="height: 40px;" class="update-field" data-index="${index}" data-field="address">${escapeHTML(r.address)}</textarea></div>
-                <div class="review-field full" style="display:grid; grid-template-columns: 2fr 1fr; gap: 8px;">
-                    <div><label>📌 หมายเหตุ / Username</label><input type="text" class="update-field" data-index="${index}" data-field="note" value="${escapeHTML(r.note)}" style="border-color:#eab308; background:#fefce8;" placeholder="เช่น ชื่อ IG, รั้วสีขาว..."></div>
+                <div class="review-field full"><label>${addressLabel}</label><textarea style="height: 40px;" class="update-field" data-index="${index}" data-field="address">${escapeHTML(r.address)}</textarea></div>
+                <div class="review-field full" style="${bottomGridStyle}">
+                    ${noteFieldHTML}
                     <div><label style="color:#dc2626;">รหัสไปรษณีย์</label><input type="text" class="update-field" data-index="${index}" data-field="postcode" value="${escapeHTML(r.postcode)}" style="border-color:#dc2626; font-weight:bold; font-size:14px; text-align:center;"></div>
                 </div>
             </div>
@@ -2373,11 +2391,10 @@ function renderReceiverCards() {
     document.querySelectorAll('.del-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const idx = parseInt(e.currentTarget.getAttribute('data-index'), 10);
-            if(confirm("แน่ใจหรือไม่ว่าต้องการลบลูกค้ารายการนี้?")) {
+            if(confirm(invertMode ? "แน่ใจหรือไม่ว่าต้องการลบผู้ส่งรายการนี้?" : "แน่ใจหรือไม่ว่าต้องการลบลูกค้ารายการนี้?")) {
                 receiverList.splice(idx, 1);
                 renderReceiverCards();
                 saveToCache();
-                document.getElementById('status').innerText = `เหลือลูกค้า ${receiverList.length} รายการ`;
             }
         });
     });
@@ -2453,9 +2470,6 @@ function renderReceiverCards() {
 document.getElementById('cancelBtn').addEventListener('click', () => {
     showInputSection({ scrollTop: true });
     renderHistoryUI();
-    
-    document.getElementById('status').innerText = "แก้ไขข้อมูลได้เลยครับ"; 
-    document.getElementById('status').className = "status-text";
 });
 
 // ==========================================
@@ -3195,16 +3209,44 @@ function scaleStandardBlock(box, preset) {
     };
 }
 
-function getCurrentPrintData() {
-    const sName = document.getElementById('rev_sname').value;
-    const sTel = formatPhoneNumber(document.getElementById('rev_stel').value);
-    const sAddress = document.getElementById('rev_saddress').value;
-    const sPostcode = document.getElementById('rev_spostcode').value;
-    const formattedSenderAddress = formatAddressForPrint(escapeHTML(sAddress));
-
+function getFixedPartyObject() {
     return {
-        senderHTML: `<strong>ผู้ส่ง:</strong> ${escapeHTML(sName)} ${escapeHTML(sTel)}<br>${formattedSenderAddress} <strong>${escapeHTML(sPostcode)}</strong>`
+        name: document.getElementById('rev_sname')?.value || '',
+        tel: document.getElementById('rev_stel')?.value || '',
+        address: document.getElementById('rev_saddress')?.value || '',
+        postcode: document.getElementById('rev_spostcode')?.value || '',
+        note: document.getElementById('rev_snote')?.value || ''
     };
+}
+
+function buildSenderHTML(party) {
+    const sTel = formatPhoneNumber(party.tel);
+    const formattedSenderAddress = formatAddressForPrint(escapeHTML(party.address));
+    return `<strong>ผู้ส่ง:</strong> ${escapeHTML(party.name)} ${escapeHTML(sTel)}<br>${formattedSenderAddress} <strong>${escapeHTML(party.postcode)}</strong>`;
+}
+
+// คืน content ของทั้ง 2 ฝั่งต่อฉลาก 1 ใบ ตามโหมด
+// - ปกติ: ฝั่งคงที่ = ผู้ส่ง (form), ฝั่งแปรผัน = ผู้รับ (receiverList[i])
+// - invert: ฝั่งคงที่ = ปลายทาง/ผู้รับ (form), ฝั่งแปรผัน = ผู้ส่ง (receiverList[i])
+function getLabelParties(index) {
+    const fixed = getFixedPartyObject();
+    const varying = receiverList[index] || {};
+    if (invertMode) {
+        return {
+            senderHTML: buildSenderHTML(varying),
+            receiverParts: getReceiverPrintParts(fixed)
+        };
+    }
+    return {
+        senderHTML: buildSenderHTML(fixed),
+        receiverParts: getReceiverPrintParts(varying)
+    };
+}
+
+function getPrintSyncKeys() {
+    return invertMode
+        ? { sender: '', name: 'r-name-tel', address: 'r-address-text', note: 'r-note', postcode: 'r-postcode' }
+        : { sender: 'sender-block', name: '', address: '', note: '', postcode: '' };
 }
 
 function getReceiverPrintParts(r) {
@@ -3218,13 +3260,15 @@ function getReceiverPrintParts(r) {
     };
 }
 
-function buildStandardLabelHTML(r, index, senderHTML, settings, preset) {
-    const { formattedReceiverAddress, receiverNameHTML, noteHTML, postcodeHTML } = getReceiverPrintParts(r);
+function buildStandardLabelHTML(r, index, settings, preset) {
+    const { senderHTML, receiverParts } = getLabelParties(index);
+    const { formattedReceiverAddress, receiverNameHTML, noteHTML, postcodeHTML } = receiverParts;
+    const sync = getPrintSyncKeys();
     const contentW = preset.sheetWidthMm - 10;
     const contentH = preset.sheetHeightMm - 10;
     const addressOptions = scaleStandardBlock({ label: 'ที่อยู่', x: 0, y: 39, w: 90, h: 30, maxPt: 18, minPt: 10, minW: 25, minH: 12 }, preset);
     const noteBlock = noteHTML
-        ? createPrintBlock('r-note', noteHTML, scaleStandardBlock({ label: 'หมายเหตุ', x: 0, y: 73, w: 52, h: 17, maxPt: 12, minPt: 8, minW: 18, minH: 8 }, preset))
+        ? createPrintBlock('r-note', noteHTML, { ...scaleStandardBlock({ label: 'หมายเหตุ', x: 0, y: 73, w: 52, h: 17, maxPt: 12, minPt: 8, minW: 18, minH: 8 }, preset), sync: sync.note })
         : '';
     const splitter = settings.paper === '10x10'
         ? '<button class="from-to-splitter edit-only" type="button" aria-label="ปรับพื้นที่ผู้ส่งและผู้รับ"></button>'
@@ -3233,20 +3277,20 @@ function buildStandardLabelHTML(r, index, senderHTML, settings, preset) {
     return `
         <section class="label-page" data-label-index="${index + 1}" data-paper="${settings.paper}" data-layout="${preset.layout}" data-content-w-mm="${contentW}" data-content-h-mm="${contentH}" style="width:${preset.sheetWidthMm}mm; height:${preset.sheetHeightMm}mm;">
             <div class="label-content">
-                ${createPrintBlock('sender-zone', senderHTML, scaleStandardBlock({ label: 'ผู้ส่ง', x: 0, y: 0, w: 90, h: 20, maxPt: 11, minPt: 6.5, minW: 35, minH: 10, sync: 'sender-block' }, preset))}
+                ${createPrintBlock('sender-zone', senderHTML, { ...scaleStandardBlock({ label: 'ผู้ส่ง', x: 0, y: 0, w: 90, h: 20, maxPt: 11, minPt: 6.5, minW: 35, minH: 10 }, preset), sync: sync.sender })}
                 ${splitter}
-                ${createPrintBlock('r-name-tel', receiverNameHTML, scaleStandardBlock({ label: 'ชื่อ/โทร', x: 0, y: 23, w: 90, h: 13, maxPt: 14, minPt: 9, minW: 35, minH: 8 }, preset))}
-                ${createPrintBlock('r-address-text', formattedReceiverAddress, addressOptions)}
+                ${createPrintBlock('r-name-tel', receiverNameHTML, { ...scaleStandardBlock({ label: 'ชื่อ/โทร', x: 0, y: 23, w: 90, h: 13, maxPt: 14, minPt: 9, minW: 35, minH: 8 }, preset), sync: sync.name })}
+                ${createPrintBlock('r-address-text', formattedReceiverAddress, { ...addressOptions, sync: sync.address })}
                 ${noteBlock}
-                ${createPrintBlock('r-postcode', postcodeHTML, scaleStandardBlock({ label: 'รหัสไปรษณีย์', x: 58, y: 72, w: 32, h: 18, maxPt: 28, minPt: 18, minW: 22, minH: 12 }, preset))}
+                ${createPrintBlock('r-postcode', postcodeHTML, { ...scaleStandardBlock({ label: 'รหัสไปรษณีย์', x: 58, y: 72, w: 32, h: 18, maxPt: 28, minPt: 18, minW: 22, minH: 12 }, preset), sync: sync.postcode })}
             </div>
         </section>
     `;
 }
 
-function buildTwoUpPrintPageHTML(pair, startIndex, senderHTML, settings, preset) {
+function buildTwoUpPrintPageHTML(pair, startIndex, settings, preset) {
     const labels = pair.map((receiver, offset) => {
-        return buildStandardLabelHTML(receiver, startIndex + offset, senderHTML, settings, preset);
+        return buildStandardLabelHTML(receiver, startIndex + offset, settings, preset);
     }).join('');
 
     return `
@@ -3256,20 +3300,22 @@ function buildTwoUpPrintPageHTML(pair, startIndex, senderHTML, settings, preset)
     `;
 }
 
-function buildBoxDiagonalLabelHTML(r, index, senderHTML, settings, preset) {
-    const { formattedReceiverAddress, receiverNameHTML, noteHTML, postcodeHTML } = getReceiverPrintParts(r);
+function buildBoxDiagonalLabelHTML(r, index, settings, preset) {
+    const { senderHTML, receiverParts } = getLabelParties(index);
+    const { formattedReceiverAddress, receiverNameHTML, noteHTML, postcodeHTML } = receiverParts;
+    const sync = getPrintSyncKeys();
     const noteBlock = noteHTML
-        ? createPrintBlock('r-note', noteHTML, { label: 'หมายเหตุ', x: 154, y: 172, w: 78, h: 18, maxPt: 14, minPt: 8, minW: 40, minH: 10 })
+        ? createPrintBlock('r-note', noteHTML, { label: 'หมายเหตุ', x: 154, y: 172, w: 78, h: 18, maxPt: 14, minPt: 8, minW: 40, minH: 10, sync: sync.note })
         : '';
 
     return `
         <section class="label-page box-diagonal-label" data-label-index="${index + 1}" data-paper="${settings.paper}" data-layout="${preset.layout}" data-content-w-mm="287" data-content-h-mm="200" style="width:${preset.sheetWidthMm}mm; height:${preset.sheetHeightMm}mm;">
             <div class="label-content">
-                ${createPrintBlock('sender-zone', senderHTML, { label: 'ผู้ส่ง', x: 12, y: 10, w: 122, h: 58, maxPt: 16, minPt: 8, minW: 50, minH: 18, sync: 'sender-block' })}
-                ${createPrintBlock('r-name-tel', receiverNameHTML, { label: 'ชื่อ/โทร', x: 154, y: 88, w: 130, h: 32, maxPt: 28, minPt: 12, minW: 50, minH: 14 })}
-                ${createPrintBlock('r-address-text', formattedReceiverAddress, { label: 'ที่อยู่', x: 154, y: 122, w: 130, h: 48, maxPt: 26, minPt: 12, minW: 60, minH: 18 })}
+                ${createPrintBlock('sender-zone', senderHTML, { label: 'ผู้ส่ง', x: 12, y: 10, w: 122, h: 58, maxPt: 16, minPt: 8, minW: 50, minH: 18, sync: sync.sender })}
+                ${createPrintBlock('r-name-tel', receiverNameHTML, { label: 'ชื่อ/โทร', x: 154, y: 88, w: 130, h: 32, maxPt: 28, minPt: 12, minW: 50, minH: 14, sync: sync.name })}
+                ${createPrintBlock('r-address-text', formattedReceiverAddress, { label: 'ที่อยู่', x: 154, y: 122, w: 130, h: 48, maxPt: 26, minPt: 12, minW: 60, minH: 18, sync: sync.address })}
                 ${noteBlock}
-                ${createPrintBlock('r-postcode', postcodeHTML, { label: 'รหัสไปรษณีย์', x: 236, y: 168, w: 48, h: 24, maxPt: 32, minPt: 14, minW: 25, minH: 12 })}
+                ${createPrintBlock('r-postcode', postcodeHTML, { label: 'รหัสไปรษณีย์', x: 236, y: 168, w: 48, h: 24, maxPt: 32, minPt: 14, minW: 25, minH: 12, sync: sync.postcode })}
             </div>
         </section>
     `;
@@ -3278,18 +3324,17 @@ function buildBoxDiagonalLabelHTML(r, index, senderHTML, settings, preset) {
 function buildPrintPreviewHTML(settings = currentPrintSettings) {
     const normalized = normalizePrintSettings(settings);
     const preset = getPrintPreset(normalized);
-    const { senderHTML } = getCurrentPrintData();
     let pagesHTML = '';
 
     if (preset.layout === 'two-up') {
         for (let i = 0; i < receiverList.length; i += 2) {
-            pagesHTML += buildTwoUpPrintPageHTML(receiverList.slice(i, i + 2), i, senderHTML, normalized, preset);
+            pagesHTML += buildTwoUpPrintPageHTML(receiverList.slice(i, i + 2), i, normalized, preset);
         }
     } else {
         receiverList.forEach((r, index) => {
             pagesHTML += preset.layout === 'box-diagonal'
-                ? buildBoxDiagonalLabelHTML(r, index, senderHTML, normalized, preset)
-                : buildStandardLabelHTML(r, index, senderHTML, normalized, preset);
+                ? buildBoxDiagonalLabelHTML(r, index, normalized, preset)
+                : buildStandardLabelHTML(r, index, normalized, preset);
         });
     }
 
@@ -3758,6 +3803,84 @@ document.getElementById('printBtn')?.addEventListener('click', () => {
 });
 
 // ==========================================
+// 🔁 INVERT MODE (ปลายทางเดียว → ผู้ส่งหลาย)
+// ==========================================
+function fixedRoleLabel() { return invertMode ? 'ปลายทาง' : 'ผู้ส่ง'; }
+
+function setElementText(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+}
+
+function setElementPlaceholder(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.setAttribute('placeholder', text);
+}
+
+function saveInvertMode() {
+    if (hasStorage()) chrome.storage.local.set({ [INVERT_MODE_KEY]: invertMode });
+}
+
+// อัปเดต label/placeholder ทั้งหมดตามโหมดปัจจุบัน
+function applyModeUI() {
+    const invertToggle = document.getElementById('modeInvertToggle');
+    if (invertToggle) {
+        invertToggle.classList.toggle('active', invertMode);
+        invertToggle.setAttribute('aria-pressed', invertMode ? 'true' : 'false');
+    }
+
+    // --- ฝั่ง input ---
+    setElementText('senderCardLabel', invertMode
+        ? '📍 1. ปลายทางเดียว (ผู้รับปลายทาง)'
+        : '📦 1. ข้อมูลผู้ส่ง');
+    setElementText('receiverCardLabel', invertMode
+        ? '📦 2. ผู้ส่ง (หลายคน — โยนข้อมูลกี่คนก็ได้)'
+        : '👥 2. ผู้รับ (โยนแชทลูกค้ากี่คนก็ได้)');
+    setElementText('combinedCardLabel', invertMode
+        ? '📝 ข้อมูลทั้งหมด (รวมปลายทางและผู้ส่งหลายคน)'
+        : '📝 ข้อมูลทั้งหมด (รวมผู้ส่งและผู้รับ)');
+
+    setElementPlaceholder('senderInput', invertMode
+        ? 'แปะข้อความที่อยู่ปลายทาง (ผู้รับปลายทาง) หรือ ลากรูปนามบัตร/สลิป มาวางที่นี่...'
+        : 'แปะข้อความที่อยู่ร้าน หรือ ลากรูปนามบัตร/สลิป มาวางที่นี่...');
+    setElementPlaceholder('receiverInput', invertMode
+        ? 'ใส่ข้อมูลผู้ส่งหลายคนต่อกัน (แชท/ที่อยู่/สลิป) หรือลากหลายรูปมาวางที่นี่...'
+        : 'ก๊อปปี้แชทลูกค้ามาแปะต่อกัน หรือลากสลิปที่อยู่หลายๆ รูปมาวางที่นี่...');
+
+    // --- สมุดจด ---
+    setElementText('senderBookLabelInput', invertMode ? '📒 สมุดจดปลายทางที่เคยใช้' : '📒 สมุดจดผู้ส่งที่เคยใช้');
+    setElementText('senderBookLabelReview', invertMode ? '📒 สมุดจดปลายทางที่เคยใช้' : '📒 สมุดจดผู้ส่งที่เคยใช้');
+    setElementText('directoryLabel', invertMode ? 'สมุดจดผู้ส่งที่เคยใช้' : 'สมุดจดผู้รับที่เคยใช้');
+    setElementText('addMoreLabel', invertMode ? '➕ เพิ่มผู้ส่งต่อท้าย' : '➕ เพิ่มลูกค้าต่อท้าย');
+    setElementPlaceholder('reviewAddReceiverInput', invertMode
+        ? 'แปะข้อความผู้ส่งเพิ่มได้หลายคน หรือวาง/ลากรูปภาพผู้ส่ง 1 รูป แล้วกดเพิ่มเข้ารายการ...'
+        : 'แปะข้อความลูกค้าเพิ่มได้หลายคน หรือวาง/ลากรูปภาพผู้รับ 1 รูป แล้วกดเพิ่มเข้ารายการ...');
+
+    // --- ฝั่ง review (การ์ดเดี่ยว = ฝั่งคงที่) ---
+    setElementText('fixedCardLabel', invertMode ? '📍 ผู้รับปลายทาง (Receiver)' : '📦 ผู้ส่ง (Sender)');
+    setElementText('fixedNameLabel', invertMode ? 'ชื่อปลายทาง' : 'ชื่อผู้ส่ง');
+    setElementText('fixedTelLabel', invertMode ? 'เบอร์โทรปลายทาง' : 'เบอร์โทรผู้ส่ง');
+    setElementText('fixedAddressLabel', invertMode ? 'ที่อยู่ปลายทาง' : 'ที่อยู่ผู้ส่ง');
+
+    const noteWrap = document.getElementById('fixedNoteWrap');
+    if (noteWrap) noteWrap.style.display = invertMode ? '' : 'none';
+
+    // บทบาทของสมุดจด/การ์ดสลับกัน → re-render
+    renderSenderAddressBook();
+    renderSavedReceiverDirectory();
+    renderReceiverCards();
+}
+
+// ผู้ใช้กดปุ่มสลับโหมด
+function setInvertMode(mode) {
+    if (invertMode === mode) return;
+    invertMode = mode;
+    saveInvertMode();
+    applyModeUI();
+    scheduleDraftSave({ input: true, review: true });
+}
+
+// ==========================================
 // 🚀 INITIALIZATION ON LOAD
 // ==========================================
 function applyTabUI(tab) {
@@ -3859,6 +3982,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (tabSeparateBtn && tabCombinedBtn) {
         tabSeparateBtn.addEventListener('click', () => switchTab('separate'));
         tabCombinedBtn.addEventListener('click', () => switchTab('combined'));
+    }
+
+    const modeInvertToggle = document.getElementById('modeInvertToggle');
+    if (modeInvertToggle) {
+        modeInvertToggle.addEventListener('click', () => setInvertMode(!invertMode));
     }
     
     const clearHistoryBtn = document.getElementById('clearHistoryBtn');
