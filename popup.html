@@ -30,6 +30,7 @@
         .flex-row { display: flex; gap: 8px; }
         .flex-row select { flex: 1; cursor: pointer; }
         .btn-icon { background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 8px; cursor: pointer; padding: 0 12px; }
+        .card-read-icon { width: 14px; height: 14px; vertical-align: -2px; margin-right: 2px; }
         
         .drop-zone { border: 2px dashed #cbd5e1; border-radius: 10px; transition: all 0.2s; position: relative;}
         .drop-zone.drag-over { border-color: #dc2626; background-color: #fee2e2; }
@@ -225,7 +226,10 @@
         <div class="card drop-zone" id="combinedZone" style="background: #f0fdf4; border-color: #bbf7d0; display: none;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <label id="combinedCardLabel" style="margin-bottom: 0; color: #166534;">📝 ข้อมูลทั้งหมด (รวมผู้ส่งและผู้รับ)</label>
-                <button id="clearCombinedBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                    <button id="readCardCombinedInputBtn" type="button" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #c2410c; padding: 2px 6px; border-radius: 4px;"><img src="icon-card.svg" class="card-read-icon" alt=""> อ่านบัตร</button>
+                    <button id="clearCombinedBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                </div>
             </div>
             <textarea id="combinedInput" placeholder="แปะข้อความผู้ส่งและผู้รับรวมกันในช่องนี้ได้เลย (Gemini จะสกัดแยกให้เองอัตโนมัติ)..." style="height: 180px;"></textarea>
             <div id="combinedPreview" class="preview-container"></div>
@@ -235,7 +239,10 @@
         <div class="card drop-zone" id="senderZone" style="background: #eff6ff; border-color: #bfdbfe;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <label id="senderCardLabel" style="margin-bottom: 0; color: #1e40af;">📦 1. ข้อมูลผู้ส่ง</label>
-                <button id="clearSenderBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                    <button id="readCardSenderInputBtn" type="button" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #c2410c; padding: 2px 6px; border-radius: 4px;"><img src="icon-card.svg" class="card-read-icon" alt=""> อ่านบัตร</button>
+                    <button id="clearSenderBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                </div>
             </div>
             <textarea id="senderInput" placeholder="แปะข้อความที่อยู่ร้าน หรือ ลากรูปนามบัตร/สลิป มาวางที่นี่..." style="height: 60px;"></textarea>
             <div id="senderPreview" class="preview-container"></div>
@@ -257,7 +264,10 @@
         <div class="card drop-zone" id="receiverZone" style="background: #fdf4ff; border-color: #f5d0fe;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                 <label id="receiverCardLabel" style="margin-bottom: 0; color: #c026d3;">👥 2. ผู้รับ (โยนแชทลูกค้ากี่คนก็ได้)</label>
-                <button id="clearReceiverBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                    <button id="readCardReceiverInputBtn" type="button" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #c2410c; padding: 2px 6px; border-radius: 4px;"><img src="icon-card.svg" class="card-read-icon" alt=""> อ่านบัตร</button>
+                    <button id="clearReceiverBtn" style="background: none; border: none; cursor: pointer; font-size: 11px; color: #ef4444; padding: 2px 6px; border-radius: 4px;">🗑️ ล้าง</button>
+                </div>
             </div>
             <textarea id="receiverInput" placeholder="ก๊อปปี้แชทลูกค้ามาแปะต่อกัน หรือลากสลิปที่อยู่หลายๆ รูปมาวางที่นี่..." style="height: 120px;"></textarea>
             <div id="receiverPreview" class="preview-container"></div>
@@ -273,17 +283,23 @@
     <!-- REVIEW VALIDATION SECTION -->
     <!-- ========================================== -->
     <div id="reviewSection">
-        <div style="background: #eff6ff; padding: 10px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #bfdbfe;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #eff6ff; padding: 10px; border-radius: 8px; margin-bottom: 12px; border: 1px solid #bfdbfe;">
             <span style="font-size: 12px; font-weight: bold; color: #1e40af;">ตรวจสอบและแก้ไขข้อมูลก่อนพิมพ์</span>
+            <button id="clearReviewAllBtn" type="button" style="background: #fee2e2; border: 1px solid #fca5a5; color: #b91c1c; font-size: 11px; font-weight: bold; padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;">🧹 ล้างทั้งหมด</button>
         </div>
 
         <!-- Sender Review Card -->
         <div class="card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                 <label id="fixedCardLabel" style="margin: 0;">📦 ผู้ส่ง (Sender)</label>
-                <button id="validateSenderBtn" style="background:#dbeafe; border:1px solid #93c5fd; color:#1e40af; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold;">
-                    🔍 ตรวจสอบ
-                </button>
+                <div style="display: flex; gap: 4px;">
+                    <button id="readCardSenderBtn" type="button" style="background:#fff7ed; border:1px solid #fdba74; color:#c2410c; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold; white-space:nowrap; display:inline-flex; align-items:center; gap:3px;">
+                        <img src="icon-card.svg" class="card-read-icon" alt=""> อ่านบัตร
+                    </button>
+                    <button id="validateSenderBtn" style="background:#dbeafe; border:1px solid #93c5fd; color:#1e40af; font-size:10px; padding:4px 8px; border-radius:6px; cursor:pointer; font-weight:bold;">
+                        🔍 ตรวจสอบ
+                    </button>
+                </div>
             </div>
             <div class="review-grid">
                 <div class="review-field"><label id="fixedNameLabel">ชื่อผู้ส่ง</label><input type="text" id="rev_sname"></div>
@@ -318,7 +334,10 @@
         <div class="card drop-zone" id="reviewAddReceiverZone" style="background:#f0fdf4; border-color:#bbf7d0;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                 <label id="addMoreLabel" style="margin-bottom:0; color:#166534;">➕ เพิ่มลูกค้าต่อท้าย</label>
-                <button id="clearReviewAddReceiverBtn" style="background:none; border:none; cursor:pointer; font-size:11px; color:#ef4444; padding:2px 6px; border-radius:4px;">🗑️ ล้าง</button>
+                <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                    <button id="readCardReceiverBtn" type="button" style="background:none; border:none; cursor:pointer; font-size:11px; color:#c2410c; padding:2px 6px; border-radius:4px;"><img src="icon-card.svg" class="card-read-icon" alt=""> อ่านบัตร</button>
+                    <button id="clearReviewAddReceiverBtn" style="background:none; border:none; cursor:pointer; font-size:11px; color:#ef4444; padding:2px 6px; border-radius:4px;">🗑️ ล้าง</button>
+                </div>
             </div>
             <textarea id="reviewAddReceiverInput" placeholder="แปะข้อความลูกค้าเพิ่มได้หลายคน หรือวาง/ลากรูปภาพผู้รับ 1 รูป แล้วกดเพิ่มเข้ารายการ..." style="height:80px;"></textarea>
             <div id="reviewAddReceiverPreview" class="preview-container"></div>

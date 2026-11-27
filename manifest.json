@@ -5,7 +5,8 @@
   "description": "พิมพ์จ่าหน้า 10x10cm อัจฉริยะ สำหรับแม่ค้าออนไลน์",
   "permissions": [
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "nativeMessaging"
   ],
   "icons": {
     "16": "icon16.png",

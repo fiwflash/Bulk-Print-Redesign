@@ -9,3 +9,7 @@
 # OS generated files
 Thumbs.db
 .DS_Store
+
+# Native host build artifacts (built locally via build.bat)
+native-host/*.exe
+native-host/bulk_card_reader.json

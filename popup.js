@@ -21,6 +21,9 @@ const INVERT_MODE_KEY = 'bulkPrintInvertMode';
 const LEGACY_CACHE_KEY = 'bulkPrintCache';
 const LEGACY_SENDER_TEXT_KEY = 'savedSenderText';
 
+// Native Messaging host ที่ใช้อ่านบัตรประชาชน (ดู native-host/)
+const CARD_READER_HOST = 'bulk_card_reader';
+
 let isRestoringDrafts = false;
 let draftSaveTimer = null;
 let pendingDraftSave = { input: false, review: false };
@@ -1919,6 +1922,82 @@ document.getElementById('clearAllBtn').addEventListener('click', () => {
 });
 
 // ==========================================
+// 🧹 CLEAR ALL REVIEW DATA (มีปุ่มเลิกทำ)
+// ==========================================
+function captureReviewSnapshot() {
+    const sender = {
+        name: document.getElementById('rev_sname')?.value || '',
+        tel: document.getElementById('rev_stel')?.value || '',
+        address: document.getElementById('rev_saddress')?.value || '',
+        postcode: document.getElementById('rev_spostcode')?.value || '',
+        note: document.getElementById('rev_snote')?.value || ''
+    };
+    const addInput = document.getElementById('reviewAddReceiverInput');
+    return {
+        sender,
+        receivers: receiverList.map(r => ({ ...r })),
+        addInputValue: addInput ? addInput.value : '',
+        addImageData: reviewAddReceiverImageData
+    };
+}
+
+function restoreReviewSnapshot(snapshot) {
+    if (!snapshot) return;
+
+    const s = snapshot.sender || {};
+    document.getElementById('rev_sname').value = s.name || '';
+    document.getElementById('rev_stel').value = s.tel || '';
+    document.getElementById('rev_saddress').value = s.address || '';
+    document.getElementById('rev_spostcode').value = s.postcode || '';
+    const noteEl = document.getElementById('rev_snote');
+    if (noteEl) noteEl.value = s.note || '';
+
+    receiverList = Array.isArray(snapshot.receivers) ? snapshot.receivers.map(r => ({ ...r })) : [];
+    renderReceiverCards();
+
+    const addInput = document.getElementById('reviewAddReceiverInput');
+    if (addInput) addInput.value = snapshot.addInputValue || '';
+    setZoneImageData('reviewAddReceiver', snapshot.addImageData || null);
+
+    resetSenderValidation();
+    saveToCache();
+    showToast('คืนข้อมูลหน้ารีวิวแล้ว');
+}
+
+function clearReviewAll() {
+    const senderIds = ['rev_sname', 'rev_stel', 'rev_saddress', 'rev_spostcode', 'rev_snote'];
+    const hasSender = senderIds.some(id => String(document.getElementById(id)?.value || '').trim());
+    const addInput = document.getElementById('reviewAddReceiverInput');
+    const hasAddInput = Boolean(String(addInput?.value || '').trim()) || Boolean(reviewAddReceiverImageData);
+
+    if (receiverList.length === 0 && !hasSender && !hasAddInput) {
+        showToast('ไม่มีข้อมูลในหน้ารีวิวให้ล้าง');
+        return;
+    }
+
+    const snapshot = captureReviewSnapshot();
+
+    senderIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+
+    receiverList = [];
+    renderReceiverCards();
+
+    clearReviewAddReceiverInput();
+    resetSenderValidation();
+    saveToCache();
+
+    showToast('ล้างข้อมูลหน้ารีวิวทั้งหมดแล้ว', {
+        actionLabel: 'เลิกทำ',
+        onAction: () => restoreReviewSnapshot(snapshot)
+    });
+}
+
+document.getElementById('clearReviewAllBtn')?.addEventListener('click', clearReviewAll);
+
+// ==========================================
 // 🧠 AI EXTRACTION (BULK PROCESSING)
 // ==========================================
 const AI_TIMEOUT_MS = 8000; // หมดเวลารอการตอบกลับจาก Gemini (หน่วยมิลลิวินาที) — ปรับได้
@@ -2333,6 +2412,135 @@ function populateReviewForm(data) {
     renderSavedReceiverDirectory();
     resetSenderValidation();
 }
+
+// ==========================================
+// 🪪 READ THAI NATIONAL ID CARD (Native Messaging)
+// ==========================================
+
+// แปลงข้อความ error จาก native host ให้อ่านง่ายเป็นภาษาไทย
+function describeNativeHostError(msg) {
+    if (/not found|ไม่พบ|no native messaging/i.test(msg)) {
+        return 'ไม่พบโปรแกรมอ่านบัตรประชาชน (ยังไม่ได้ลงทะเบียน native host)\nดูวิธีติดตั้งในหัวข้อ "อ่านบัตรประชาชน"';
+    }
+    if (/host has exited|exited|closed/i.test(msg)) {
+        return 'โปรแกรมอ่านบัตรปิดตัวเองผิดปกติ ลองเสียบบัตรแล้วกดใหม่อีกครั้ง';
+    }
+    return msg;
+}
+
+// อ่านบัตรผ่าน native host แล้วคืน {name, address} (หรือ null ถ้าล้มเหลว)
+// พร้อมแสดงสถานะ/ข้อผิดพลาดให้ผู้ใช้
+async function readCardData() {
+    const status = document.getElementById('status');
+    if (!chrome.runtime || !chrome.runtime.sendNativeMessage) {
+        status.innerText = '⚠️ เบราว์เซอร์นี้ไม่รองรับการอ่านบัตรประชาชน';
+        status.className = 'status-text error';
+        return null;
+    }
+
+    status.innerText = '🪪 กำลังอ่านบัตรประชาชน...\n(กรุณาเสียบบัตรให้แนบกับเครื่องอ่าน)';
+    status.className = 'status-text info';
+
+    try {
+        const resp = await chrome.runtime.sendNativeMessage(CARD_READER_HOST, { command: 'read' });
+
+        if (!resp) {
+            status.innerText = '⚠️ ไม่พบโปรแกรมอ่านบัตรประชาชน\nดูวิธีติดตั้งในหัวข้อ "อ่านบัตรประชาชน" ในคู่มือ';
+            status.className = 'status-text error';
+            return null;
+        }
+        if (resp.success !== true) {
+            status.innerText = '⚠️ ' + (resp.error || 'อ่านบัตรประชาชนไม่สำเร็จ');
+            status.className = 'status-text error';
+            return null;
+        }
+
+        const data = resp.data || {};
+        const name = (data.name || '').trim();
+        const address = (data.address || '').trim();
+
+        if (!name && !address) {
+            status.innerText = '⚠️ อ่านข้อมูลจากบัตรได้ว่างเปล่า กรุณาลองเสียบบัตรใหม่';
+            status.className = 'status-text error';
+            return null;
+        }
+
+        return { name, address };
+    } catch (err) {
+        const msg = (err && err.message) ? err.message : String(err);
+        status.innerText = '⚠️ อ่านบัตรประชาชนไม่สำเร็จ\n' + describeNativeHostError(msg);
+        status.className = 'status-text error';
+        return null;
+    }
+}
+
+// หน้าแรก: อ่านบัตร → เติม "ชื่อ/ที่อยู่" เป็นข้อความต่อท้าย textarea
+async function readCardToTextarea(zone) {
+    const data = await readCardData();
+    if (!data) return;
+
+    const el = document.getElementById(zone + 'Input'); // senderInput / receiverInput / combinedInput
+    if (!el) return;
+
+    const text = 'ชื่อ: ' + data.name + '\nที่อยู่: ' + data.address;
+    const current = el.value.replace(/\s+$/, '');
+    el.value = current ? (current + '\n\n' + text) : text;
+    scheduleDraftSave({ input: true });
+
+    const status = document.getElementById('status');
+    status.innerText = '✅ อ่านบัตรสำเร็จ — เพิ่มชื่อ/ที่อยู่ลงในช่องแล้ว กด "วิเคราะห์ข้อมูล" เพื่อแยกต่อ';
+    status.className = 'status-text success';
+}
+
+// หน้ารีวิว: อ่านบัตร → กรอกชื่อ/ที่อยู่ของผู้ส่งโดยตรง (การ์ดฝั่งคงที่)
+async function readCardToSender() {
+    const data = await readCardData();
+    if (!data) return;
+
+    document.getElementById('rev_sname').value = data.name;
+    document.getElementById('rev_stel').value = '';
+    document.getElementById('rev_saddress').value = data.address;
+    document.getElementById('rev_spostcode').value = '';
+    const noteEl = document.getElementById('rev_snote');
+    if (noteEl) noteEl.value = '';
+    resetSenderValidation();
+    scheduleDraftSave({ review: true });
+
+    const status = document.getElementById('status');
+    status.innerText = '✅ อ่านบัตรสำเร็จ — ตรวจสอบชื่อและที่อยู่' + fixedRoleLabel() + 'ก่อนพิมพ์';
+    status.className = 'status-text success';
+}
+
+// หน้ารีวิว: อ่านบัตร → เพิ่มผู้รับใหม่เข้าลิสต์โดยตรง (รายการฝั่งแปรผัน)
+async function readCardToReceiver() {
+    const data = await readCardData();
+    if (!data) return;
+
+    const emptyIdx = receiverList.findIndex(r => !(r.name || r.tel || r.address || r.postcode || r.note));
+    if (emptyIdx >= 0) {
+        receiverList[emptyIdx].name = data.name;
+        receiverList[emptyIdx].address = data.address;
+        receiverList[emptyIdx].tel = '';
+        receiverList[emptyIdx].postcode = '';
+        receiverList[emptyIdx].note = '';
+    } else {
+        receiverList.push({ name: data.name, tel: '', address: data.address, postcode: '', note: '' });
+    }
+    renderReceiverCards();
+    saveToCache();
+
+    const status = document.getElementById('status');
+    status.innerText = '✅ อ่านบัตรสำเร็จ — เพิ่ม' + (invertMode ? 'ผู้ส่ง' : 'ผู้รับ') + 'ใหม่แล้ว ตรวจสอบก่อนพิมพ์';
+    status.className = 'status-text success';
+}
+
+// หน้าแรก: อ่านบัตร → เติมข้อความลง textarea (ผู้ส่ง / ผู้รับ / รวม)
+document.getElementById('readCardSenderInputBtn')?.addEventListener('click', () => readCardToTextarea('sender'));
+document.getElementById('readCardReceiverInputBtn')?.addEventListener('click', () => readCardToTextarea('receiver'));
+document.getElementById('readCardCombinedInputBtn')?.addEventListener('click', () => readCardToTextarea('combined'));
+// หน้ารีวิว: อ่านบัตร → กรอก field / เพิ่มรายการโดยตรง
+document.getElementById('readCardSenderBtn')?.addEventListener('click', readCardToSender);
+document.getElementById('readCardReceiverBtn')?.addEventListener('click', readCardToReceiver);
 
 function renderReceiverCards() {
     const container = document.getElementById('receiversList');
