@@ -10,6 +10,9 @@
 Thumbs.db
 .DS_Store
 
-# Native host build artifacts (built locally via build.bat)
+# Native host build outputs in the source folder (developers only)
 native-host/*.exe
 native-host/bulk_card_reader.json
+
+# Generated when registering the native host (per machine) — never commit
+idcard_setting/bulk_card_reader.json

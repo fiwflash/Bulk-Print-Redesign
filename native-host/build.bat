@@ -4,6 +4,7 @@ cd /d "%~dp0"
 
 echo ============================================
 echo  Building bulk_card_reader (Native Messaging host)
+echo  Output folder: ..\idcard_setting
 echo ============================================
 echo.
 
@@ -14,6 +15,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if not exist "..\idcard_setting" mkdir "..\idcard_setting"
+
 echo [1/3] Downloading Go module dependencies (first run only)...
 go mod tidy
 if errorlevel 1 (
@@ -23,7 +26,7 @@ if errorlevel 1 (
 )
 
 echo [2/3] Building bulk_card_reader.exe ...
-go build -ldflags "-s -w -H windowsgui" -o bulk_card_reader.exe .
+go build -ldflags "-s -w -H windowsgui" -o "..\idcard_setting\bulk_card_reader.exe" .
 if errorlevel 1 (
     echo [ERROR] Build failed.
     pause
@@ -31,7 +34,7 @@ if errorlevel 1 (
 )
 
 echo [3/3] Building register.exe (GUI) ...
-go build -ldflags "-s -w -H windowsgui" -o register.exe ./register
+go build -ldflags "-s -w -H windowsgui" -o "..\idcard_setting\register.exe" ./register
 if errorlevel 1 (
     echo [ERROR] Build failed.
     pause
@@ -41,7 +44,7 @@ if errorlevel 1 (
 echo.
 echo ============================================
 echo  Build success!
-echo    bulk_card_reader.exe
-echo    register.exe  (double-click to register)
+echo    ..\idcard_setting\bulk_card_reader.exe
+echo    ..\idcard_setting\register.exe  (double-click to register)
 echo ============================================
 pause
